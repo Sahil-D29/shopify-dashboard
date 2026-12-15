@@ -266,6 +266,11 @@ model Store {
   shopifyStoreId String   @unique
   storeName      String
   accessToken    String // Should be encrypted
+  // Expiring offline token (Shopify, required for public apps from 2027-01-01).
+  // Null expiry = legacy non-expiring token (or a manually pasted custom-app token).
+  accessTokenExpiresAt  DateTime?
+  refreshToken          String? // encrypted
+  refreshTokenExpiresAt DateTime?
   scope          String
   isActive       Boolean  @default(true)
   installedAt    DateTime @default(now())

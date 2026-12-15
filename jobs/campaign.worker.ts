@@ -88,7 +88,7 @@ export async function runCampaignWorkerStep(targetCampaignId?: string): Promise<
     const client = new ShopifyClient({
       shop: store?.shopifyDomain ?? '',
       accessToken: store?.accessToken
-        ? (await import('@/lib/shopify-token')).getDecryptedToken({ accessToken: store.accessToken })
+        ? await (await import('@/lib/shopify/expiring-token')).getStoreAccessToken(store)
         : '',
     });
 

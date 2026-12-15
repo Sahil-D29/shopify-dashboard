@@ -3,6 +3,7 @@
  * Called by GET /api/cron/shopify-token-check (Vercel Cron or external cron).
  */
 import { prisma } from '@/lib/prisma';
+import { getStoreAccessToken } from '@/lib/shopify/expiring-token';
 
 export async function runShopifyTokenCheck(): Promise<{ valid: boolean; reason?: string }> {
   const store = await prisma.store.findFirst({
@@ -23,7 +24,7 @@ export async function runShopifyTokenCheck(): Promise<{ valid: boolean; reason?:
     const res = await fetch(url, {
       method: 'POST',
       headers: {
-        'X-Shopify-Access-Token': store.accessToken,
+        'X-Shopify-Access-Token': await getStoreAccessToken(store),
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({ query: '{ shop { name } }' }),

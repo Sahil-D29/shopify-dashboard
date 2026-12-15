@@ -12,7 +12,8 @@
     "db:push": "npx prisma db push",
     "test:webhooks": "tsx --test lib/webhooks/__tests__/*.test.ts",
     "test:whatsapp": "tsx --test lib/whatsapp/__tests__/*.test.ts",
-    "test:segments": "tsx --test lib/segments/__tests__/*.test.ts"
+    "test:segments": "tsx --test lib/segments/__tests__/*.test.ts",
+    "test:shopify": "tsx --test lib/shopify/__tests__/*.test.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts",

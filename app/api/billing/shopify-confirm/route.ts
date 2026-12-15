@@ -11,7 +11,7 @@ import {
   getActiveShopifySubscription,
   mapShopifyStatus,
 } from '@/lib/shopify-billing';
-import { decrypt, isEncrypted } from '@/lib/encryption';
+import { getStoreAccessToken } from '@/lib/shopify/expiring-token';
 
 /**
  * GET /api/billing/shopify-confirm
@@ -75,9 +75,7 @@ export async function GET(request: NextRequest) {
     // Decrypt the access token from DB
     let decryptedToken = store.accessToken;
     try {
-      if (isEncrypted(decryptedToken)) {
-        decryptedToken = decrypt(decryptedToken);
-      }
+      decryptedToken = await getStoreAccessToken(store);
     } catch (err) {
       console.error('[Shopify Billing] Failed to decrypt access token:', err);
       return NextResponse.redirect(`${baseUrl}/billing?error=token_decrypt_failed`);

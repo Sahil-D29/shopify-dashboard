@@ -8,6 +8,7 @@ import { prisma } from '@/lib/prisma';
 import { UserStatus, UserRole } from '@prisma/client';
 import { encryptToken } from '@/lib/shopify-token';
 import { registerWebhooks } from '@/lib/shopify-webhooks';
+import { tokenFields } from '@/lib/shopify/expiring-token';
 
 const SHOPIFY_API_KEY = process.env.SHOPIFY_CLIENT_ID || process.env.SHOPIFY_API_KEY || '';
 const SHOPIFY_API_SECRET = process.env.SHOPIFY_CLIENT_SECRET || process.env.SHOPIFY_API_SECRET || '';
@@ -139,12 +140,14 @@ export async function GET(request: NextRequest) {
     console.log('[OAuth Callback] Exchanging code for token:', shop);
     const tokenResponse = await fetch(`https://${shop}/admin/oauth/access_token`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+      // expiring=1: Shopify issues an expiring offline token + refresh token (required for public apps).
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+      body: new URLSearchParams({
         client_id: SHOPIFY_API_KEY,
         client_secret: SHOPIFY_API_SECRET,
         code,
-      }),
+        expiring: '1',
+      }).toString(),
     });
 
     if (!tokenResponse.ok) {
@@ -153,7 +156,10 @@ export async function GET(request: NextRequest) {
       return NextResponse.redirect(`${baseUrl}/auth/signin?error=token_exchange_failed`);
     }
 
-    const { access_token, scope } = await tokenResponse.json();
+    const tokenJson = await tokenResponse.json();
+    const { access_token, scope } = tokenJson;
+    // Refresh token + expiry for the expiring offline token (encrypted at rest).
+    const { accessToken: _ignored, ...expiryFields } = tokenFields(tokenJson);
     console.log('[OAuth Callback] Token received, scopes:', scope);
 
     // ── 6. Fetch shop info ───────────────────────────────────────────────
@@ -239,6 +245,7 @@ export async function GET(request: NextRequest) {
           shopifyStoreId,
           storeName: shopName,
           accessToken: encryptedToken,
+          ...expiryFields,
           scope: scope || SHOPIFY_SCOPES,
           isActive: true,
           installedAt: new Date(),
@@ -250,6 +257,7 @@ export async function GET(request: NextRequest) {
         update: {
           storeName: shopName,
           accessToken: encryptedToken,
+          ...expiryFields,
           scope: scope || SHOPIFY_SCOPES,
           isActive: true,
           ownerId: owner.id,
@@ -260,6 +268,7 @@ export async function GET(request: NextRequest) {
           shopifyStoreId,
           storeName: shopName,
           accessToken: encryptedToken,
+          ...expiryFields,
           scope: scope || SHOPIFY_SCOPES,
           isActive: true,
           ownerId: owner.id,

@@ -5,6 +5,7 @@ import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { getDecryptedToken } from '@/lib/shopify-token';
 import { getClientCredentialsToken } from '@/lib/shopify/cc-token-provider';
+import { getStoreAccessToken } from '@/lib/shopify/expiring-token';
 
 const API_VERSION = process.env.SHOPIFY_API_VERSION || '2026-07';
 
@@ -38,11 +39,11 @@ export async function resolveStore(request: NextRequest): Promise<ResolvedStore 
 
       const store = await prisma.store.findUnique({
         where: { id: storeId },
-        select: { id: true, shopifyDomain: true, accessToken: true, isActive: true },
+        select: { id: true, shopifyDomain: true, accessToken: true, isActive: true, accessTokenExpiresAt: true, refreshToken: true },
       });
 
       if (store && store.isActive && store.shopifyDomain && store.accessToken) {
-        const token = getDecryptedToken(store);
+        const token = await getStoreAccessToken(store);
         if (token) {
           return {
             shop: store.shopifyDomain,

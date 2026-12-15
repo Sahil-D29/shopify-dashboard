@@ -13,6 +13,8 @@ export async function runAutomationTick() {
   try {
     await prisma.automationHeartbeat.upsert({ where: { id: 'whatsapp' }, create: { id: 'whatsapp', lastStartedAt: started }, update: { lastStartedAt: started } });
     for (const [name, run] of [
+      // Keep expiring Shopify offline tokens (1h lifetime) fresh before anything uses them.
+      ['shopify tokens', async () => { const { refreshExpiringTokens } = await import('@/lib/shopify/expiring-token'); await refreshExpiringTokens(); }],
       ['campaigns', async () => { for (let i = 0; i < 10; i++) { const r = await runCampaignWorkerStep(); if (!r.processed) break; } }],
       ['journey entries', runJourneyTriggerTick],
       ['journey delays', () => processScheduledExecutions(new Date().toISOString())],

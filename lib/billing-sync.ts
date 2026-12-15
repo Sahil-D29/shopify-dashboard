@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/prisma';
-import { decrypt, isEncrypted } from '@/lib/encryption';
+import { getStoreAccessToken } from '@/lib/shopify/expiring-token';
 import { getActiveShopifySubscription, mapShopifyStatus } from '@/lib/shopify-billing';
 
 const normalise = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -55,7 +55,7 @@ export async function reconcileShopifySubscription(storeId: string): Promise<Rec
 
   let token = store.accessToken!;
   try {
-    if (isEncrypted(token)) token = decrypt(token);
+    token = await getStoreAccessToken({ id: store.id, shopifyDomain: store.shopifyDomain!, accessToken: store.accessToken! });
   } catch (err) {
     console.error('[billing-sync] token decrypt failed:', err);
     return { changed: false, status: 'SKIPPED' };
