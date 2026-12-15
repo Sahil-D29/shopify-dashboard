@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Loader2, Users, DollarSign, TrendingUp, MapPin, BarChart3 } from 'lucide-react';
+import { Loader2, Users, IndianRupee, TrendingUp, BarChart3, MessageCircle } from 'lucide-react';
+import { formatINR } from '@/lib/utils/format-currency';
 import { Bar, Pie, Line } from 'react-chartjs-2';
 import {
   Chart as ChartJS,
@@ -41,8 +42,27 @@ interface AnalyticsData {
   customerDistribution: Array<{ label: string; value: number }>;
   revenueTrend: Array<{ date: string; revenue: number }>;
   engagementRate: number;
-  growthTrend: number;
+  growthTrend: number | null;
+  totalOrders?: number;
+  engagement?: Engagement | null;
 }
+
+interface EngagementCounts {
+  sent: number;
+  delivered: number;
+  read: number;
+  clicked: number;
+  failed: number;
+  attributedOrders: number;
+  attributedRevenue: number;
+}
+
+interface Engagement extends EngagementCounts {
+  bySource: { campaigns: EngagementCounts; journeys: EngagementCounts };
+}
+
+const pct = (part?: number, whole?: number) =>
+  whole ? `${(((part ?? 0) / whole) * 100).toFixed(1)}%` : '—';
 
 export function SegmentAnalytics({ segmentId }: SegmentAnalyticsProps) {
   const [data, setData] = useState<AnalyticsData | null>(null);
@@ -92,6 +112,8 @@ export function SegmentAnalytics({ segmentId }: SegmentAnalyticsProps) {
     );
   }
 
+  const engagement = data.engagement ?? null;
+
   const locationChartData = {
     labels: data.topLocations.slice(0, 5).map(l => l.location),
     datasets: [
@@ -125,7 +147,7 @@ export function SegmentAnalytics({ segmentId }: SegmentAnalyticsProps) {
     labels: data.revenueTrend.map(t => t.date),
     datasets: [
       {
-        label: 'Revenue',
+        label: 'Attributed revenue (₹)',
         data: data.revenueTrend.map(t => t.revenue),
         borderColor: 'rgba(16, 185, 129, 1)',
         backgroundColor: 'rgba(16, 185, 129, 0.1)',
@@ -136,7 +158,7 @@ export function SegmentAnalytics({ segmentId }: SegmentAnalyticsProps) {
 
   return (
     <div className="space-y-6">
-      {/* Key Metrics */}
+      {/* Revenue & customers */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
@@ -144,58 +166,82 @@ export function SegmentAnalytics({ segmentId }: SegmentAnalyticsProps) {
             <Users className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{data.customerCount.toLocaleString()}</div>
+            <div className="text-2xl font-bold">{data.customerCount.toLocaleString('en-IN')}</div>
             <p className="text-xs text-muted-foreground">
-              {data.growthTrend > 0 ? '+' : ''}{data.growthTrend.toFixed(1)}% from last period
+              {typeof data.growthTrend === 'number'
+                ? `${data.growthTrend > 0 ? '+' : ''}${data.growthTrend.toFixed(1)}% from last period`
+                : 'Current members'}
             </p>
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Total Revenue</CardTitle>
-            <DollarSign className="h-4 w-4 text-muted-foreground" />
+            <CardTitle className="text-sm font-medium" title="Total Shopify spend of current members">Lifetime spend</CardTitle>
+            <IndianRupee className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">
-              ${data.totalRevenue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-            </div>
+            <div className="text-2xl font-bold">{formatINR(data.totalRevenue)}</div>
             <p className="text-xs text-muted-foreground">
-              Average: ${data.averageOrderValue.toFixed(2)}
+              {(data.totalOrders ?? 0).toLocaleString('en-IN')} orders · AOV {formatINR(data.averageOrderValue)}
             </p>
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Average Order Value</CardTitle>
+            <CardTitle className="text-sm font-medium" title="Orders placed within 72h of clicking a WhatsApp message (campaigns + journeys)">Attributed revenue</CardTitle>
             <TrendingUp className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">
-              ${data.averageOrderValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-            </div>
+            <div className="text-2xl font-bold">{formatINR(engagement?.attributedRevenue ?? 0)}</div>
             <p className="text-xs text-muted-foreground">
-              Per customer
+              {(engagement?.attributedOrders ?? 0).toLocaleString('en-IN')} orders from WhatsApp
             </p>
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Engagement Rate</CardTitle>
+            <CardTitle className="text-sm font-medium">Ordering customers</CardTitle>
             <BarChart3 className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">
-              {data.engagementRate.toFixed(1)}%
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Active customers
-            </p>
+            <div className="text-2xl font-bold">{data.engagementRate.toFixed(1)}%</div>
+            <p className="text-xs text-muted-foreground">Members with at least one order</p>
           </CardContent>
         </Card>
       </div>
+
+      {/* WhatsApp engagement */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <MessageCircle className="h-4 w-4 text-muted-foreground" />
+            WhatsApp engagement
+          </CardTitle>
+          <CardDescription>
+            All WhatsApp messages sent to current members · Campaigns {(engagement?.bySource.campaigns.sent ?? 0).toLocaleString('en-IN')} · Journeys {(engagement?.bySource.journeys.sent ?? 0).toLocaleString('en-IN')}
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="grid grid-cols-2 gap-4 md:grid-cols-5">
+            {[
+              { label: 'Sent', value: engagement?.sent ?? 0, rate: null },
+              { label: 'Delivered', value: engagement?.delivered ?? 0, rate: pct(engagement?.delivered, engagement?.sent) },
+              { label: 'Read', value: engagement?.read ?? 0, rate: pct(engagement?.read, engagement?.sent) },
+              { label: 'Clicked', value: engagement?.clicked ?? 0, rate: pct(engagement?.clicked, engagement?.sent) },
+              { label: 'Failed', value: engagement?.failed ?? 0, rate: null },
+            ].map(item => (
+              <div key={item.label} className="rounded-lg border bg-gray-50 p-3">
+                <div className="text-xs text-muted-foreground">{item.label}</div>
+                <div className="mt-1 text-xl font-semibold tabular-nums">{item.value.toLocaleString('en-IN')}</div>
+                {item.rate !== null && <div className="text-xs text-muted-foreground">{item.rate}</div>}
+              </div>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
 
       {/* Charts */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -253,8 +299,8 @@ export function SegmentAnalytics({ segmentId }: SegmentAnalyticsProps) {
       {/* Revenue Trend */}
       <Card>
         <CardHeader>
-          <CardTitle>Revenue Trend</CardTitle>
-          <CardDescription>Revenue over time</CardDescription>
+          <CardTitle>Attributed revenue trend</CardTitle>
+          <CardDescription>Revenue from WhatsApp-attributed orders, last 6 months</CardDescription>
         </CardHeader>
         <CardContent>
           {data.revenueTrend.length > 0 ? (
@@ -270,6 +316,7 @@ export function SegmentAnalytics({ segmentId }: SegmentAnalyticsProps) {
                 scales: {
                   y: {
                     beginAtZero: true,
+                    ticks: { callback: (value) => formatINR(Number(value)) },
                   },
                 },
               }}

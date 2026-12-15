@@ -1,5 +1,6 @@
 'use client';
 
+import { formatINR } from '@/lib/utils/format-currency';
 import { useEffect, useState } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -212,13 +213,13 @@ export function SegmentComparison({ segmentIds, onSegmentChange }: SegmentCompar
                   <div className="flex items-center justify-between">
                     <span className="text-sm text-muted-foreground">Total Revenue</span>
                     <span className="font-semibold">
-                      ${segment.totalRevenue.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      {formatINR(segment.totalRevenue)}
                     </span>
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="text-sm text-muted-foreground">Avg Order Value</span>
                     <span className="font-semibold">
-                      ${segment.averageOrderValue.toFixed(2)}
+                      {formatINR(segment.averageOrderValue, { decimals: 2 })}
                     </span>
                   </div>
                 </CardContent>

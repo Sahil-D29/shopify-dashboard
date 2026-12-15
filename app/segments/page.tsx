@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useState, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
-import { Search, Plus, Users, DollarSign, RefreshCw, AlertTriangle, MoreVertical, Edit, Trash2, CheckCircle2, Loader2, BarChart3 } from 'lucide-react';
+import { Search, Plus, Users, IndianRupee, RefreshCw, AlertTriangle, MoreVertical, Edit, Trash2, CheckCircle2, Loader2, BarChart3, LayoutGrid, List } from 'lucide-react';
+import { formatINR } from '@/lib/utils/format-currency';
 import { DeleteSegmentModal } from '@/components/segments/DeleteSegmentModal';
 import { useToast } from '@/lib/hooks/useToast';
 
@@ -18,13 +19,6 @@ type UiSegment = {
   isSystem?: boolean;
   conditionGroups?: Array<{ conditions?: Array<unknown> }>;
 };
-
-const formatINR = (amount: number) =>
-  new Intl.NumberFormat('en-IN', {
-    style: 'currency',
-    currency: 'INR',
-    maximumFractionDigits: 0,
-  }).format(Math.max(0, amount || 0));
 
 const timeAgo = (timestamp?: number) => {
   if (!timestamp) return 'unknown';
@@ -54,6 +48,15 @@ export default function SegmentsPage() {
     isRunning?: boolean;
   } | null>(null);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [view, setView] = useState<'grid' | 'list'>('grid');
+  useEffect(() => {
+    const saved = window.localStorage.getItem('segments:view');
+    if (saved === 'grid' || saved === 'list') setView(saved);
+  }, []);
+  const changeView = (next: 'grid' | 'list') => {
+    setView(next);
+    window.localStorage.setItem('segments:view', next);
+  };
   const [deleteModalData, setDeleteModalData] = useState<{
     id: string;
     name: string;
@@ -222,6 +225,73 @@ export default function SegmentsPage() {
     setIsDeleteModalOpen(false);
   };
 
+  const conditionCount = (segment: UiSegment) =>
+    (segment.conditionGroups || []).reduce(
+      (accumulator, group) => accumulator + (group?.conditions?.length ?? 0),
+      0,
+    );
+
+  const renderActionsMenu = (segment: UiSegment) => (
+    <div className="relative">
+      <button
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpenMenuId(prev => (prev === segment.id ? null : segment.id));
+        }}
+        className="p-2 rounded-lg hover:bg-gray-100"
+        aria-label="Segment actions"
+      >
+        <MoreVertical className="w-5 h-5 text-gray-500" />
+      </button>
+      {openMenuId === segment.id && (
+        <div className="absolute right-0 mt-2 w-44 bg-white border border-gray-200 rounded-lg shadow-lg z-20" onClick={(e) => e.stopPropagation()}>
+          <button
+            className="w-full px-4 py-2 text-left text-sm hover:bg-gray-50 flex items-center gap-2"
+            onClick={() => {
+              setOpenMenuId(null);
+              router.push(`/segments/${segment.id}`);
+            }}
+          >
+            <Users className="w-4 h-4 text-gray-500" />
+            View customers
+          </button>
+          <button
+            className="w-full px-4 py-2 text-left text-sm hover:bg-gray-50 flex items-center gap-2"
+            onClick={() => {
+              setOpenMenuId(null);
+              router.push(`/segments/${segment.id}/edit`);
+            }}
+          >
+            <Edit className="w-4 h-4 text-gray-500" />
+            Edit segment
+          </button>
+          <button
+            className="w-full px-4 py-2 text-left text-sm hover:bg-gray-50 flex items-center gap-2"
+            onClick={() => {
+              setOpenMenuId(null);
+              router.push(`/segments/compare?ids=${segment.id}`);
+            }}
+          >
+            <BarChart3 className="w-4 h-4 text-gray-500" />
+            Compare
+          </button>
+          <button
+            className={`w-full px-4 py-2 text-left text-sm flex items-center gap-2 ${segment.isSystem ? 'text-gray-400 cursor-not-allowed' : 'text-red-600 hover:bg-red-50'}`}
+            onClick={() => {
+              if (segment.isSystem) return;
+              handleOpenDeleteModal(segment);
+            }}
+            disabled={segment.isSystem || isFetchingDeleteInfo}
+            title={segment.isSystem ? 'System segments cannot be deleted' : ''}
+          >
+            <Trash2 className="w-4 h-4" />
+            {isFetchingDeleteInfo && !segment.isSystem ? 'Preparing…' : 'Delete'}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
   const renderSkeleton = () => (
     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
       {Array.from({ length: 6 }).map((_, idx) => (
@@ -311,8 +381,8 @@ export default function SegmentsPage() {
       </div>
 
       <div className="mx-auto max-w-7xl py-8">
-        <div className="mb-6">
-          <div className="relative">
+        <div className="mb-6 flex items-center gap-3">
+          <div className="relative flex-1">
             <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-5 h-5" />
             <input
               type="text"
@@ -321,6 +391,26 @@ export default function SegmentsPage() {
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full pl-10 pr-4 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
             />
+          </div>
+          <div className="flex shrink-0 rounded-lg border bg-white p-1" role="group" aria-label="Segment view">
+            <button
+              type="button"
+              onClick={() => changeView('grid')}
+              aria-pressed={view === 'grid'}
+              title="Grid view"
+              className={`rounded-md p-1.5 ${view === 'grid' ? 'bg-gray-100 text-gray-900' : 'text-gray-500 hover:text-gray-900'}`}
+            >
+              <LayoutGrid className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => changeView('list')}
+              aria-pressed={view === 'list'}
+              title="List view"
+              className={`rounded-md p-1.5 ${view === 'list' ? 'bg-gray-100 text-gray-900' : 'text-gray-500 hover:text-gray-900'}`}
+            >
+              <List className="h-4 w-4" />
+            </button>
           </div>
         </div>
 
@@ -333,6 +423,47 @@ export default function SegmentsPage() {
 
         {isLoading ? (
           renderSkeleton()
+        ) : filteredSegments.length > 0 && view === 'list' ? (
+          <div className="overflow-x-auto md:overflow-visible rounded-lg border bg-white">
+            <table className="min-w-full text-sm">
+              <thead className="bg-gray-50 text-left text-xs font-medium uppercase tracking-wide text-gray-500">
+                <tr>
+                  <th className="px-4 py-3">Segment</th>
+                  <th className="px-4 py-3 text-right">Customers</th>
+                  <th className="px-4 py-3 text-right">Lifetime spend</th>
+                  <th className="px-4 py-3 text-right">Conditions</th>
+                  <th className="px-4 py-3">Last updated</th>
+                  <th className="px-4 py-3 w-12" aria-label="Actions" />
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {filteredSegments.map((segment) => (
+                  <tr
+                    key={segment.id}
+                    onClick={() => router.push(`/segments/${segment.id}`)}
+                    className="cursor-pointer hover:bg-gray-50"
+                  >
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-2">
+                        <span className="font-medium text-gray-900">{segment.name}</span>
+                        {segment.usingCachedStats && (
+                          <span className="px-2 py-0.5 text-xs rounded-full bg-yellow-100 text-yellow-800 border border-yellow-300">Cached</span>
+                        )}
+                      </div>
+                      {segment.description && (
+                        <p className="mt-0.5 line-clamp-1 text-xs text-gray-500">{segment.description}</p>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-right tabular-nums">{(segment.customerCount || 0).toLocaleString('en-IN')}</td>
+                    <td className="px-4 py-3 text-right tabular-nums">{formatINR(segment.totalValue || 0)}</td>
+                    <td className="px-4 py-3 text-right tabular-nums">{conditionCount(segment)}</td>
+                    <td className="px-4 py-3 text-gray-500">{timeAgo(segment.lastUpdated)}</td>
+                    <td className="px-2 py-3 text-right">{renderActionsMenu(segment)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         ) : filteredSegments.length > 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {filteredSegments.map((segment) => (
@@ -352,64 +483,7 @@ export default function SegmentsPage() {
                     {segment.usingCachedStats && (
                       <span className="px-2 py-1 text-xs rounded-full bg-yellow-100 text-yellow-800 border border-yellow-300">Cached</span>
                     )}
-                    <div className="relative">
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setOpenMenuId(prev => (prev === segment.id ? null : segment.id));
-                        }}
-                        className="p-2 rounded-lg hover:bg-gray-100"
-                        aria-label="Segment actions"
-                      >
-                        <MoreVertical className="w-5 h-5 text-gray-500" />
-                      </button>
-                      {openMenuId === segment.id && (
-                        <div className="absolute right-0 mt-2 w-44 bg-white border border-gray-200 rounded-lg shadow-lg z-20" onClick={(e) => e.stopPropagation()}>
-                          <button
-                            className="w-full px-4 py-2 text-left text-sm hover:bg-gray-50 flex items-center gap-2"
-                            onClick={() => {
-                              setOpenMenuId(null);
-                              router.push(`/segments/${segment.id}`);
-                            }}
-                          >
-                            <Users className="w-4 h-4 text-gray-500" />
-                            View customers
-                          </button>
-                          <button
-                            className="w-full px-4 py-2 text-left text-sm hover:bg-gray-50 flex items-center gap-2"
-                            onClick={() => {
-                              setOpenMenuId(null);
-                              router.push(`/segments/${segment.id}/edit`);
-                            }}
-                          >
-                            <Edit className="w-4 h-4 text-gray-500" />
-                            Edit segment
-                          </button>
-                          <button
-                            className="w-full px-4 py-2 text-left text-sm hover:bg-gray-50 flex items-center gap-2"
-                            onClick={() => {
-                              setOpenMenuId(null);
-                              router.push(`/segments/compare?ids=${segment.id}`);
-                            }}
-                          >
-                            <BarChart3 className="w-4 h-4 text-gray-500" />
-                            Compare
-                          </button>
-                          <button
-                            className={`w-full px-4 py-2 text-left text-sm flex items-center gap-2 ${segment.isSystem ? 'text-gray-400 cursor-not-allowed' : 'text-red-600 hover:bg-red-50'}`}
-                            onClick={() => {
-                              if (segment.isSystem) return;
-                              handleOpenDeleteModal(segment);
-                            }}
-                            disabled={segment.isSystem || isFetchingDeleteInfo}
-                            title={segment.isSystem ? 'System segments cannot be deleted' : ''}
-                          >
-                            <Trash2 className="w-4 h-4" />
-                            {isFetchingDeleteInfo && !segment.isSystem ? 'Preparing…' : 'Delete'}
-                          </button>
-                        </div>
-                      )}
-                    </div>
+                    {renderActionsMenu(segment)}
                   </div>
 
                   <div className="grid grid-cols-2 gap-4">
@@ -423,9 +497,9 @@ export default function SegmentsPage() {
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
-                      <DollarSign className="w-4 h-4 text-gray-400" />
+                      <IndianRupee className="w-4 h-4 text-gray-400" />
                       <div>
-                        <div className="text-xs text-gray-500">Total Value</div>
+                        <div className="text-xs text-gray-500" title="Total Shopify spend of current members">Lifetime spend</div>
                         <div className="text-sm font-semibold text-gray-900">
                           {formatINR(segment.totalValue || 0)}
                         </div>
@@ -439,13 +513,7 @@ export default function SegmentsPage() {
                 </div>
 
                 <div className="px-6 py-3 bg-gray-50 border-t flex items-center justify-between text-xs text-gray-500">
-                  <span>
-                    {(segment.conditionGroups || []).reduce(
-                      (accumulator, group) => accumulator + (group?.conditions?.length ?? 0),
-                      0,
-                    )}{' '}
-                    condition(s)
-                  </span>
+                  <span>{conditionCount(segment)} condition(s)</span>
                   <span className="font-medium text-blue-600">View customers →</span>
                 </div>
               </div>

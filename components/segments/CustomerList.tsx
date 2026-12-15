@@ -1,5 +1,6 @@
 'use client';
 
+import { formatINR } from '@/lib/utils/format-currency';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Customer } from '@/lib/types/customer';
 import { Search, Download, MessageSquare, Phone, ChevronDown, ChevronUp, Filter } from 'lucide-react';
@@ -18,7 +19,7 @@ interface SegmentCustomersResponse {
 }
 
 const formatCurrency = (amount: number): string =>
-  new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(amount);
+  formatINR(amount, { decimals: 2 });
 
 const formatDate = (timestamp?: number): string => {
   if (!timestamp) return 'Never';

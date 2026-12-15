@@ -6,6 +6,7 @@ import { requireStoreAccess, filterByStoreId } from '@/lib/tenant/api-helpers';
 import { getShopifyClientAsync } from '@/lib/shopify/api-helper';
 import { calculateSegmentStats } from '@/lib/utils/segment-stats';
 import { prisma } from '@/lib/prisma';
+import { getSegmentEngagement } from '@/lib/segments/engagement';
 
 export const runtime = 'nodejs';
 
@@ -114,36 +115,35 @@ export async function GET(
     const customerDistribution = Array.from(distributionMap.entries())
       .map(([label, value]) => ({ label, value }));
 
-    // Revenue trend (last 6 months, simplified)
+    // WhatsApp engagement + attributed revenue for the current members (campaigns + journeys).
+    const engagement = await getSegmentEngagement(storeId, matchingCustomers as any).catch(err => {
+      console.warn('[segment analytics] engagement failed (non-fatal):', err);
+      return null;
+    });
+
+    // Attributed revenue per month for the last 6 months (real data, zero-filled).
+    const byMonth = new Map((engagement?.revenueByMonth ?? []).map(m => [m.month, m.revenue]));
     const revenueTrend = [];
-    const now = Date.now();
+    const now = new Date();
     for (let i = 5; i >= 0; i--) {
-      const monthStart = new Date(now);
-      monthStart.setMonth(monthStart.getMonth() - i);
-      monthStart.setDate(1);
-      monthStart.setHours(0, 0, 0, 0);
-      
-      const monthEnd = new Date(monthStart);
-      monthEnd.setMonth(monthEnd.getMonth() + 1);
-      
-      // Simplified: use total revenue / 6 for each month
-      const monthlyRevenue = totalRevenue / 6;
+      const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1));
+      const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
       revenueTrend.push({
-        date: monthStart.toLocaleDateString('en-US', { month: 'short', year: 'numeric' }),
-        revenue: monthlyRevenue,
+        date: d.toLocaleDateString('en-IN', { month: 'short', year: 'numeric', timeZone: 'UTC' }),
+        revenue: byMonth.get(key) ?? 0,
       });
     }
 
-    // Engagement rate (customers with orders)
-    const engagedCustomers = matchingCustomers.filter(c => 
+    // Share of members who have placed at least one order.
+    const engagedCustomers = matchingCustomers.filter(c =>
       Number(c.orders_count || 0) > 0
     ).length;
     const engagementRate = matchingCustomers.length > 0
       ? (engagedCustomers / matchingCustomers.length) * 100
       : 0;
 
-    // Growth trend (simplified: 5% for demo)
-    const growthTrend = 5.0;
+    // No membership history is stored yet, so growth is unknown rather than invented.
+    const growthTrend = null;
 
     const analytics = {
       customerCount: matchingCustomers.length,
@@ -154,6 +154,8 @@ export async function GET(
       revenueTrend,
       engagementRate,
       growthTrend,
+      totalOrders,
+      engagement,
     };
 
     // Persist the freshly computed count/stats (best-effort) so the list + detail tiles

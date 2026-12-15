@@ -7,7 +7,8 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { DeleteSegmentModal } from '@/components/segments/DeleteSegmentModal';
 import { useToast } from '@/lib/hooks/useToast';
-import { ArrowLeft, Users, TrendingUp, Package, DollarSign, RefreshCw, AlertTriangle, Trash2, BarChart3 } from 'lucide-react';
+import { ArrowLeft, Users, TrendingUp, Package, IndianRupee, RefreshCw, AlertTriangle, Trash2, BarChart3, Pencil } from 'lucide-react';
+import { formatINR } from '@/lib/utils/format-currency';
 import CustomerList from '@/components/segments/CustomerList';
 import { SegmentAnalytics } from '@/components/segments/SegmentAnalytics';
 import type { CustomerSegment } from '@/lib/types/segment';
@@ -15,7 +16,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
 interface AnalyticsResponse {
   totalCustomers: number;
-  growthRate: number;
+  growthRate: number | null;
   revenueTrend: { labels: string[]; data: number[] };
   customerGrowth: { labels: string[]; data: number[] };
   topProducts: { labels: string[]; data: number[] };
@@ -39,13 +40,6 @@ interface SegmentDetail extends Omit<CustomerSegment, 'averageOrderValue' | 'tot
 
 const getErrorMessage = (error: unknown, fallback: string): string =>
   error instanceof Error ? error.message : fallback;
-
-const formatINR = (amount: number) =>
-  new Intl.NumberFormat('en-IN', {
-    style: 'currency',
-    currency: 'INR',
-    maximumFractionDigits: 0,
-  }).format(Math.max(0, amount || 0));
 
 const timeAgo = (timestamp?: number) => {
   if (!timestamp) return 'unknown';
@@ -106,7 +100,7 @@ export default function SegmentDetailPage() {
         const rev: Array<{ date?: string; revenue?: number }> = Array.isArray(raw.revenueTrend) ? raw.revenueTrend : [];
         const transformed: AnalyticsResponse = {
           totalCustomers: Number(raw.customerCount ?? 0),
-          growthRate: Number(raw.growthTrend ?? raw.growthRate ?? 0),
+          growthRate: typeof raw.growthTrend === 'number' ? raw.growthTrend : null,
           revenueTrend: {
             labels: rev.map(r => String(r.date ?? '')),
             data: rev.map(r => Number(r.revenue ?? 0)),
@@ -176,6 +170,19 @@ export default function SegmentDetailPage() {
             </Button>
             {!segmentDetail?.isSystem && (
               <Button
+                variant="outline"
+                size="sm"
+                onClick={(e) => {
+                  e.preventDefault();
+                  router.push(`/segments/${segmentId}/edit`);
+                }}
+              >
+                <Pencil className="mr-2 h-4 w-4" />
+                Edit Segment
+              </Button>
+            )}
+            {!segmentDetail?.isSystem && (
+              <Button
                 size="sm"
                 className="bg-red-600 hover:bg-red-700 text-white"
                 onClick={(e) => {
@@ -237,10 +244,10 @@ export default function SegmentDetailPage() {
 
               <Card className="border-0 shadow-none bg-gray-50">
                 <CardHeader className="pb-2">
-                  <CardTitle className="text-sm text-muted-foreground">Total Value</CardTitle>
+                  <CardTitle className="text-sm text-muted-foreground" title="Total Shopify spend of current members">Lifetime spend</CardTitle>
                 </CardHeader>
                 <CardContent className="flex items-center gap-3">
-                  <DollarSign className="h-5 w-5 text-muted-foreground" />
+                  <IndianRupee className="h-5 w-5 text-muted-foreground" />
                   <div className="text-2xl font-bold">
                     {formatINR(segmentDetail?.totalValue || 0)}
                   </div>
@@ -293,7 +300,7 @@ export default function SegmentDetailPage() {
               </CardHeader>
               <CardContent className="flex items-center gap-3">
                 <TrendingUp className="h-5 w-5 text-muted-foreground" />
-                <div className="text-2xl font-bold">{analytics.growthRate}%</div>
+                <div className="text-2xl font-bold">{analytics.growthRate === null ? '—' : `${analytics.growthRate.toFixed(1)}%`}</div>
               </CardContent>
             </Card>
 
