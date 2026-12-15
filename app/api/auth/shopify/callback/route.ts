@@ -184,21 +184,29 @@ export async function GET(request: NextRequest) {
       .replace('.myshopify.com', '')
       .replace(/[^a-zA-Z0-9]/g, '_')}`;
 
-    // Try to find the owner from state (manual OAuth from settings) or by email
+    // Owner, in order: the signed-in user who started "Connect store" (only when the state
+    // matches the cookie set for their browser, so a forged state can't attach the store to
+    // another account) → the store's current owner (reinstall / reopen) → user with the shop email.
     let ownerUserId: string | null = null;
-    try {
-      const stateData = JSON.parse(Buffer.from(state, 'base64').toString());
-      ownerUserId = stateData.userId || null;
-    } catch {
-      // State may be a nonce-only payload from App Store install
+    if (storedState && storedState === state) {
+      try {
+        const stateData = JSON.parse(Buffer.from(state, 'base64').toString());
+        ownerUserId = stateData.userId || null;
+      } catch {
+        // nonce-only state from an App Store install
+      }
     }
 
     let owner;
     if (ownerUserId) {
       owner = await prisma.user.findUnique({ where: { id: ownerUserId } });
     }
+    if (!owner) {
+      const existingStore = await prisma.store.findUnique({ where: { shopifyDomain: shop }, select: { ownerId: true } });
+      if (existingStore) owner = await prisma.user.findUnique({ where: { id: existingStore.ownerId } });
+    }
     if (!owner && shopEmail) {
-      owner = await prisma.user.findUnique({ where: { email: shopEmail } });
+      owner = await prisma.user.findUnique({ where: { email: shopEmail.toLowerCase() } });
     }
     if (!owner) {
       // App Store install with no existing user — create one
@@ -287,21 +295,36 @@ export async function GET(request: NextRequest) {
       console.error('[OAuth Callback] Webhook registration failed:', err),
     );
 
+    // ── 8b. Sync the plan with Shopify (reinstall starts from what Shopify reports) ──
+    try {
+      const { reconcileShopifySubscription } = await import('@/lib/billing-sync');
+      await Promise.race([
+        reconcileShopifySubscription(store.id),
+        new Promise(resolve => setTimeout(resolve, 5000)),
+      ]);
+    } catch (err) {
+      console.error('[OAuth Callback] Subscription reconcile failed (non-fatal):', err);
+    }
+
     // ── 9. Redirect to app UI immediately ────────────────────────────────
     // Shopify requires the app to redirect to its UI right after install.
     const returnTo = request.cookies.get('shopify_oauth_return_to')?.value;
     let redirectTarget: string;
 
-    if (returnTo === 'onboarding') {
+    if (ownerUserId && returnTo === 'onboarding') {
       redirectTarget = `${baseUrl}/settings?tab=shopify&connected=true`;
-    } else if (returnTo === 'settings') {
+    } else if (ownerUserId && returnTo === 'settings') {
       redirectTarget = `${baseUrl}/settings?success=shopify_connected&storeId=${store.id}`;
     } else {
-      // Default: go to dashboard (Shopify App Store check expects this)
-      redirectTarget = `${baseUrl}/dashboard?shop=${encodeURIComponent(shop)}&installed=true`;
+      // App Store install or app opened from Shopify admin: sign the merchant straight in
+      // on this store (Shopify's verified OAuth is the proof of identity).
+      const { createInstallLoginToken } = await import('@/lib/auth/install-login');
+      const token = await createInstallLoginToken({ userId: owner.id, storeId: store.id });
+      const next = `/dashboard?shop=${encodeURIComponent(shop)}&installed=true`;
+      redirectTarget = `${baseUrl}/auth/shopify-login?token=${encodeURIComponent(token)}&storeId=${encodeURIComponent(store.id)}&next=${encodeURIComponent(next)}`;
     }
 
-    console.log('[OAuth Callback] Redirecting to app UI:', redirectTarget);
+    console.log('[OAuth Callback] Redirecting to app UI:', redirectTarget.replace(/token=[^&]+/, 'token=…'));
 
     const response = NextResponse.redirect(redirectTarget);
 

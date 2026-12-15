@@ -37,13 +37,8 @@ export async function POST(request: Request) {
       });
     }
 
-    // Don't allow password reset for OAuth-only users (no passwordHash)
-    if (!user.passwordHash) {
-      return NextResponse.json({
-        success: true,
-        message: 'If an account exists, reset instructions have been sent'
-      });
-    }
+    // Users without a password (created by a Shopify install or Google) may set one: the link
+    // goes to their own inbox, which proves they own the email.
 
     // Generate reset token
     const resetToken = crypto.randomBytes(32).toString('hex');

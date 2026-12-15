@@ -67,7 +67,18 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
     if (typeof window === 'undefined') return;
 
     const storage = getWindowStorage();
-    const currentStoreId = storage.get(CURRENT_STORE_KEY);
+    // The server sets the current_store_id cookie on Shopify install / app open; that store wins
+    // over an older selection kept in localStorage, so the installing store is the one shown.
+    const cookieStoreId = document.cookie
+      .split('; ')
+      .find(part => part.startsWith('current_store_id='))
+      ?.split('=')[1];
+    const decodedCookieStoreId = cookieStoreId ? decodeURIComponent(cookieStoreId) : null;
+    const savedStoreId = storage.get(CURRENT_STORE_KEY);
+    const currentStoreId =
+      decodedCookieStoreId && stores.some(s => s.id === decodedCookieStoreId && s.status === 'active')
+        ? decodedCookieStoreId
+        : savedStoreId;
 
     // Try to get user role from API to determine default store
     let userRole: string | null = null;

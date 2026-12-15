@@ -113,6 +113,14 @@ export async function POST(request: NextRequest) {
         where: { shopifyDomain: shopHeader },
         data: { isActive: false },
       });
+      // Shopify cancels the app's charges on uninstall; mirror that so a reinstall starts clean.
+      const uninstalled = await prisma.store.findMany({ where: { shopifyDomain: shopHeader }, select: { id: true } });
+      if (uninstalled.length) {
+        await prisma.subscription.updateMany({
+          where: { storeId: { in: uninstalled.map(store => store.id) }, billingProvider: 'shopify', status: { not: 'CANCELLED' } },
+          data: { status: 'CANCELLED', cancelAtPeriodEnd: true },
+        });
+      }
       console.log(`[webhooks][shopify] app/uninstalled: deactivated store ${shopHeader}`);
     } catch (err) {
       console.error('[webhooks][shopify] app/uninstalled handler failed:', err);

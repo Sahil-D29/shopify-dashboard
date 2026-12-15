@@ -46,6 +46,7 @@ interface Subscription {
   currentPeriodStart: string;
   currentPeriodEnd: string;
   cancelAtPeriodEnd: boolean;
+  billingProvider?: string | null;
 }
 
 interface CheckoutResponse {
@@ -85,8 +86,16 @@ export default function BillingPage() {
         (new Date(currentSubscription.currentPeriodEnd).getTime() - Date.now()) / (1000 * 60 * 60 * 24)
       )
     : null;
-  const isExpiringSoon = daysUntilExpiry !== null && daysUntilExpiry <= 7 && daysUntilExpiry > 0;
-  const isExpired = daysUntilExpiry !== null && daysUntilExpiry <= 0;
+  // The Free plan never expires; only paid plans have a renewal date.
+  const isFreePlan =
+    currentSubscription?.billingProvider === 'free' || currentSubscription?.planId?.toLowerCase() === 'free';
+  const isExpiringSoon = !isFreePlan && daysUntilExpiry !== null && daysUntilExpiry <= 7 && daysUntilExpiry > 0;
+  const isExpired = !isFreePlan && daysUntilExpiry !== null && daysUntilExpiry <= 0;
+  // One status everywhere: a lapsed paid plan is "EXPIRED", never "ACTIVE".
+  const displayStatus = currentSubscription
+    ? isExpired && currentSubscription.status === 'ACTIVE' ? 'EXPIRED' : currentSubscription.status
+    : null;
+  const currentPlanId = currentSubscription && displayStatus === 'ACTIVE' ? currentSubscription.planId : null;
 
   // Handle Shopify billing success/error from redirect
   useEffect(() => {
@@ -366,20 +375,24 @@ export default function BillingPage() {
                 <p className="text-sm text-muted-foreground">Status</p>
                 <Badge
                   className={
-                    currentSubscription.status === 'ACTIVE'
+                    displayStatus === 'ACTIVE'
                       ? 'bg-green-500'
-                      : currentSubscription.status === 'PAST_DUE'
+                      : displayStatus === 'PAST_DUE' || displayStatus === 'EXPIRED'
                       ? 'bg-red-500'
                       : 'bg-yellow-500'
                   }
                 >
-                  {currentSubscription.status}
+                  {displayStatus}
                 </Badge>
               </div>
               <div>
                 <p className="text-sm text-muted-foreground">Next Billing Date</p>
                 <p className="font-medium">
-                  {new Date(currentSubscription.currentPeriodEnd).toLocaleDateString()}
+                  {isFreePlan
+                    ? 'Free — no billing'
+                    : displayStatus === 'ACTIVE'
+                    ? new Date(currentSubscription.currentPeriodEnd).toLocaleDateString()
+                    : '—'}
                 </p>
               </div>
             </div>
@@ -405,7 +418,7 @@ export default function BillingPage() {
                 <PlanCard
                   key={plan.planId}
                   plan={plan}
-                  isCurrentPlan={currentSubscription?.planId === plan.planId}
+                  isCurrentPlan={currentPlanId === plan.planId}
                   currency={currency}
                   onSubscribe={handleSubscribe}
                 />

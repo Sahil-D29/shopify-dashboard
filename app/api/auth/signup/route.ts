@@ -24,9 +24,20 @@ export async function POST(req: Request) {
     // Check if user exists
     const existingUser = await findUserByEmail(email);
     if (existingUser) {
+      // Accounts created by a Shopify install (or Google) have no password yet.
+      if (!existingUser.password) {
+        return NextResponse.json(
+          {
+            error:
+              "You already have a DorZa account for this email (created when you installed DorZa from Shopify). Open DorZa from your Shopify admin (Apps → DorZa) to sign in automatically, or set a password.",
+            code: "ACCOUNT_EXISTS_NO_PASSWORD",
+          },
+          { status: 409 }
+        );
+      }
       return NextResponse.json(
-        { error: "User with this email already exists" },
-        { status: 400 }
+        { error: "An account with this email already exists. Please sign in instead.", code: "ACCOUNT_EXISTS" },
+        { status: 409 }
       );
     }
 

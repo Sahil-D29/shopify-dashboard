@@ -25,6 +25,7 @@ export default function SignUpPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [googleEnabled, setGoogleEnabled] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+  const [existingAccount, setExistingAccount] = useState<{ message: string; noPassword: boolean } | null>(null);
 
   useEffect(() => {
     fetch('/api/auth/providers')
@@ -101,6 +102,8 @@ export default function SignUpPage() {
         });
         toast.success("Account created! Please sign in.");
         router.push("/auth/signin");
+      } else if (data.code === "ACCOUNT_EXISTS_NO_PASSWORD" || data.code === "ACCOUNT_EXISTS") {
+        setExistingAccount({ message: data.error, noPassword: data.code === "ACCOUNT_EXISTS_NO_PASSWORD" });
       } else {
         toast.error(data.error || "Signup failed");
       }
@@ -129,6 +132,19 @@ export default function SignUpPage() {
             <p className="text-sm text-gray-500">Sign up to get started with your dashboard</p>
           </div>
 
+          {existingAccount && (
+            <div role="alert" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              <p>{existingAccount.message}</p>
+              <div className="mt-2 flex flex-wrap gap-3 font-medium">
+                {existingAccount.noPassword && (
+                  <Link href={`/auth/forgot-password?email=${encodeURIComponent(formData.email)}`} className="underline">
+                    Set a password
+                  </Link>
+                )}
+                <Link href="/auth/signin" className="underline">Go to sign in</Link>
+              </div>
+            </div>
+          )}
           <form onSubmit={handleSubmit} className="space-y-6">
             {/* Name Field */}
             <div className="space-y-2">

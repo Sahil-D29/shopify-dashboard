@@ -80,6 +80,8 @@ export async function proxy(request: NextRequest) {
   const isAuthenticated = !!token;
 
   if (isAuthPage) {
+    // Shopify install sign-in must run even when another account is signed in (it switches account).
+    if (pathname === "/auth/shopify-login") return NextResponse.next();
     if (isAuthenticated) return NextResponse.redirect(new URL("/", request.url));
     return NextResponse.next();
   }

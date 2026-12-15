@@ -141,6 +141,25 @@ providers.push(
     })
 );
 
+// Sign-in after a Shopify install / app open: the OAuth callback mints a one-time token
+// (lib/auth/install-login.ts) after verifying Shopify's HMAC, so no password is needed.
+providers.push(
+  CredentialsProvider({
+    id: 'shopify-install',
+    name: 'Shopify',
+    credentials: { token: { label: 'Token', type: 'text' } },
+    async authorize(credentials) {
+      const { consumeInstallLoginToken } = await import('@/lib/auth/install-login');
+      const claim = await consumeInstallLoginToken(String(credentials?.token || ''));
+      if (!claim) return null;
+      const user = await prisma.user.findUnique({ where: { id: claim.userId } });
+      if (!user || user.status === UserStatus.INACTIVE) return null;
+      await prisma.user.update({ where: { id: user.id }, data: { lastLogin: new Date() } }).catch(() => undefined);
+      return { id: user.id, email: user.email, name: user.name, role: user.role };
+    },
+  })
+);
+
 export const authConfig: NextAuthConfig = {
   providers,
   callbacks: {
