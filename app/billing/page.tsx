@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -105,7 +106,7 @@ export default function BillingPage() {
 
     if (success === 'shopify_activated') {
       setError(null);
-      alert('Shopify subscription activated successfully!');
+      toast.success('Your plan is active.');
       // Clean URL
       window.history.replaceState({}, '', '/billing');
     } else if (errorParam?.startsWith('charge_')) {
@@ -200,7 +201,7 @@ export default function BillingPage() {
 
       if (data?.gateway === 'free') {
         setCheckoutDialogOpen(false);
-        alert(data.message || 'Free plan activated!');
+        toast.success(data.message || 'Free plan activated!');
         window.location.reload();
         return;
       }
@@ -235,13 +236,13 @@ export default function BillingPage() {
     setCheckoutData(null);
     setSelectedPlanId(null);
     setDiscount(null);
-    alert('Payment successful! Your subscription has been activated.');
+    toast.success('Payment successful! Your subscription has been activated.');
     window.location.reload();
   };
 
   const handlePaymentFailure = (failError: string) => {
     setCheckoutData(null);
-    alert(`Payment failed: ${failError}`);
+    toast.error(`Payment failed: ${failError}`);
   };
 
   const selectedPlan = selectedPlanId ? plans.find((p) => p.planId === selectedPlanId) : null;
