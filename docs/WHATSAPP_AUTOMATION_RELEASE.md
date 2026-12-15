@@ -16,4 +16,6 @@ The Sahil verification journey is restricted by `testMode` and `testPhoneNumbers
 
 Live WhatsApp journeys enroll only contacts whose store-scoped `optInStatus` is `OPTED_IN`, and recheck consent immediately before sending. Opted-out or unknown contacts are skipped; a contact who withdraws consent during a delay is stopped with `WHATSAPP_OPT_IN_REQUIRED`.
 
+Shiprocket abandoned-checkout webhooks count as WhatsApp opt-in: when a cart arrives with a real phone number, the contact is set to `OPTED_IN` and a `WhatsAppConsentEvent` is written with source `shiprocket_checkout` (`lib/webhooks/shiprocket-consent.ts`). Contacts already `OPTED_OUT` are never changed, and older consent-suppressed enrollments are not resumed by this path.
+
 Verification: `npm run test:whatsapp`, `npm run test:webhooks`, `npx tsc --noEmit`, `npm run build`. Confirm acceptance and actual delivery separately using Meta receipts.

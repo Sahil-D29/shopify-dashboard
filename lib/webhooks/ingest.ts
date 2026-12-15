@@ -3,6 +3,7 @@ import { normalizePhone } from '@/lib/whatsapp/normalize-phone';
 import { matchAndExecuteJourneys } from '@/lib/journey-engine/trigger-matcher';
 import { parseShiprocketAbandonedCart, webhookFingerprint } from '@/lib/webhooks/shiprocket';
 import { recordWhatsAppConsent } from '@/lib/journey-engine/consent';
+import { applyShiprocketCheckoutConsent } from '@/lib/webhooks/shiprocket-consent';
 
 /**
  * Inbound webhook ingestion core (third party → Dorza).
@@ -425,6 +426,14 @@ export async function processInboundWebhook(
         wordingVersion: firstString(properties.consent_wording_version),
         evidence: { integrationId: integration.id, eventType },
       });
+    } else if (contactId && shiprocket) {
+      // Shiprocket checkout customers are treated as WhatsApp opted in (opt-outs are kept).
+      await applyShiprocketCheckoutConsent({
+        storeId,
+        contactId,
+        capturedAt: validDate(receivedAt),
+        evidence: { integrationId: integration.id, eventType, cartId: parsed.resourceId },
+      }).catch(err => console.warn('[ingest] shiprocket checkout consent failed (non-fatal):', err));
     }
 
     if (parsed.kind === 'event' && parsed.eventName) {

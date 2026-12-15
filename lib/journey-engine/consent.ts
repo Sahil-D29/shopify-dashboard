@@ -42,6 +42,8 @@ export interface RecordWhatsAppConsentInput {
   capturedAt: Date;
   wordingVersion?: string | null;
   evidence?: Record<string, unknown>;
+  /** Resume the latest consent-suppressed enrollment (last 24h). Defaults to true. */
+  resumeSuppressed?: boolean;
 }
 
 const json = (value: unknown) => JSON.parse(JSON.stringify(value ?? {}));
@@ -198,7 +200,7 @@ export async function recordWhatsAppConsent(input: RecordWhatsAppConsentInput) {
     return { contact: saved, applied: isCurrent };
   });
 
-  if (input.granted && result.applied) {
+  if (input.granted && result.applied && input.resumeSuppressed !== false) {
     await resumeLatestConsentSuppressedEnrollment(input.storeId, result.contact.id, phone, email);
   }
   return result;
