@@ -40,6 +40,13 @@ export function useConversations(storeId: string | null, filters?: ChatFilters) 
       if (filters?.status && filters.status !== 'ALL') params.set('status', filters.status);
       if (filters?.assignedTo && filters.assignedTo !== 'ALL') params.set('assignedTo', filters.assignedTo);
       if (filters?.search) params.set('search', filters.search);
+      if (filters?.unread) params.set('unread', 'true');
+      if (filters?.optIn && filters.optIn !== 'ALL') params.set('optIn', filters.optIn);
+      if (filters?.since && filters.since !== 'ALL') params.set('since', filters.since);
+      if (filters?.window && filters.window !== 'ALL') params.set('window', filters.window);
+      if (filters?.source && filters.source !== 'ALL') params.set('source', filters.source);
+      if (filters?.tag) params.set('tag', filters.tag);
+      if (filters?.sort && filters.sort !== 'newest') params.set('sort', filters.sort);
       const qs = params.toString();
       return fetchJSON<{ conversations: Conversation[]; total: number }>(
         `/api/chat/conversations${qs ? `?${qs}` : ''}`

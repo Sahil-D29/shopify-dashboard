@@ -35,20 +35,56 @@ export async function GET(request: NextRequest) {
       where.status = { not: 'CLOSED' };
     }
 
-    if (assignedTo) {
-      where.assignedTo = assignedTo;
-    }
+    // Assignee: ME = the signed-in user, UNASSIGNED = nobody, otherwise a user id.
+    if (assignedTo === 'ME') where.assignedTo = userContext.userId;
+    else if (assignedTo === 'UNASSIGNED') where.assignedTo = null;
+    else if (assignedTo) where.assignedTo = assignedTo;
+
+    if (searchParams.get('unread') === 'true') where.unreadCount = { gt: 0 };
+
+    const and: any[] = [];
+    const contactWhere: any = {};
+    const optIn = searchParams.get('optIn');
+    if (optIn && ['OPTED_IN', 'OPTED_OUT', 'PENDING', 'NOT_SET'].includes(optIn)) contactWhere.optInStatus = optIn;
+    const tag = searchParams.get('tag');
+    if (tag) contactWhere.tags = { has: tag };
 
     if (search) {
-      where.contact = {
-        OR: [
-          { name: { contains: search, mode: 'insensitive' } },
-          { phone: { contains: search, mode: 'insensitive' } },
-          { firstName: { contains: search, mode: 'insensitive' } },
-          { lastName: { contains: search, mode: 'insensitive' } },
-        ],
-      };
+      contactWhere.OR = [
+        { name: { contains: search, mode: 'insensitive' } },
+        { phone: { contains: search, mode: 'insensitive' } },
+        { firstName: { contains: search, mode: 'insensitive' } },
+        { lastName: { contains: search, mode: 'insensitive' } },
+        { email: { contains: search, mode: 'insensitive' } },
+      ];
     }
+    if (Object.keys(contactWhere).length) where.contact = contactWhere;
+
+    // Last activity window on the conversation.
+    const DAY = 24 * 60 * 60 * 1000;
+    const since = searchParams.get('since');
+    const sinceDays = since === 'today' ? 1 : since === '7d' ? 7 : since === '30d' ? 30 : 0;
+    if (sinceDays) where.lastMessageAt = { gte: new Date(Date.now() - sinceDays * DAY) };
+
+    // 24h WhatsApp service window: open = customer wrote in the last 24h (free-form replies allowed).
+    const windowFilter = searchParams.get('window');
+    if (windowFilter === 'open' || windowFilter === 'closed') {
+      const recentInbound = { some: { direction: 'INBOUND', createdAt: { gte: new Date(Date.now() - DAY) } } };
+      and.push(windowFilter === 'open' ? { messages: recentInbound } : { NOT: { messages: recentInbound } });
+    }
+
+    // Conversations that received automated messages from a journey or campaign.
+    const source = searchParams.get('source');
+    if (source === 'journey' || source === 'campaign') {
+      and.push({ messages: { some: { metadata: { path: ['source'], equals: source } } } });
+    }
+    if (and.length) where.AND = and;
+
+    const sort = searchParams.get('sort');
+    const orderBy: any =
+      sort === 'oldest' ? [{ lastMessageAt: 'asc' }]
+      : sort === 'unread' ? [{ unreadCount: 'desc' }, { lastMessageAt: 'desc' }]
+      : [{ lastMessageAt: 'desc' }];
 
     const [conversations, total] = await Promise.all([
       prisma.conversation.findMany({
@@ -78,7 +114,7 @@ export async function GET(request: NextRequest) {
             select: { messages: true },
           },
         },
-        orderBy: { lastMessageAt: 'desc' },
+        orderBy,
         skip,
         take: limit,
       }),

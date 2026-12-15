@@ -124,8 +124,15 @@ export interface SSEEvent {
 // Chat filter types
 export interface ChatFilters {
   status?: ConversationStatus | 'ALL';
-  assignedTo?: string | 'UNASSIGNED' | 'ALL';
+  assignedTo?: string | 'ME' | 'UNASSIGNED' | 'ALL';
   search?: string;
+  unread?: boolean;
+  optIn?: 'OPTED_IN' | 'OPTED_OUT' | 'PENDING' | 'NOT_SET' | 'ALL';
+  since?: 'today' | '7d' | '30d' | 'ALL';
+  window?: 'open' | 'closed' | 'ALL';
+  source?: 'journey' | 'campaign' | 'ALL';
+  tag?: string;
+  sort?: 'newest' | 'oldest' | 'unread';
 }
 
 // Send message request
