@@ -4,6 +4,7 @@ import { User, Mail, Phone, Tag, ShoppingBag, Calendar, ExternalLink } from 'luc
 import { formatPhoneDisplay } from '@/lib/whatsapp/normalize-phone';
 import { format } from 'date-fns';
 import { InternalNotes } from './InternalNotes';
+import { ContactActivity } from './ContactActivity';
 import type { Conversation, ConversationContact } from '@/lib/types/chat';
 
 interface ChatContactSidebarProps {
@@ -111,6 +112,9 @@ export function ChatContactSidebar({ conversation }: ChatContactSidebarProps) {
           </div>
         </div>
       )}
+
+      {/* Activity timeline */}
+      <ContactActivity conversationId={conversation.id} />
 
       {/* Internal Notes */}
       <InternalNotes conversationId={conversation.id} />

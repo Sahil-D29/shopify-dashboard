@@ -88,18 +88,34 @@ export function createTemplateChecker(storeId: string) {
   };
 }
 
+export async function prepareTemplateWithDefinition(storeId: string, input: TemplateInput, context = {}, preflight = false) {
+  const definition = await resolveTemplate(storeId, input);
+  const preparedInput = preflight ? input : withRuntimeComponentMappings(definition, input, context);
+  return { payload: buildTemplatePayload(definition, preparedInput, context, preflight), definition };
+}
+
 export async function prepareTemplate(storeId: string, input: TemplateInput, context = {}, preflight = false) {
-  const template = await resolveTemplate(storeId, input);
-  const preparedInput = preflight ? input : withRuntimeComponentMappings(template, input, context);
-  return buildTemplatePayload(template, preparedInput, context, preflight);
+  return (await prepareTemplateWithDefinition(storeId, input, context, preflight)).payload;
+}
+
+/** Per-store template definitions for display only (rendering chat bubbles), cached briefly. */
+const displayCache = new Map<string, { at: number; definitions: Promise<MetaTemplateDefinition[]> }>();
+export function getDisplayTemplateDefinitions(storeId: string): Promise<MetaTemplateDefinition[]> {
+  const cached = displayCache.get(storeId);
+  if (cached && Date.now() - cached.at < 10 * 60 * 1000) return cached.definitions;
+  const definitions = fetchDefinitions(storeId).catch(error => {
+    displayCache.delete(storeId);
+    throw error;
+  });
+  displayCache.set(storeId, { at: Date.now(), definitions });
+  return definitions;
 }
 
 export async function sendTemplate(storeId: string, phone: string, input: TemplateInput, context = {}, definition?: MetaTemplateDefinition) {
   const formattedPhone = normalizePhone(phone);
   if (!/^[1-9]\d{7,14}$/.test(formattedPhone) || !isValidPhone(formattedPhone)) throw new SendValidationError([issue('INVALID_PHONE', 'Provide a valid recipient WhatsApp number with country code.', 'phone')]);
-  const template = definition
-    ? buildTemplatePayload(definition, withRuntimeComponentMappings(definition, input, context), context)
-    : await prepareTemplate(storeId, input, context);
+  const resolvedDefinition = definition ?? await resolveTemplate(storeId, input);
+  const template = buildTemplatePayload(resolvedDefinition, withRuntimeComponentMappings(resolvedDefinition, input, context), context);
   const resolved = await resolveWhatsAppConfig(storeId);
   if (!resolved.valid) throw new SendValidationError([configurationIssue(resolved)]);
   const { config } = resolved;
@@ -112,5 +128,5 @@ export async function sendTemplate(storeId: string, phone: string, input: Templa
   const result = await response.json();
   if (!response.ok || result.error) throw new SendValidationError([providerIssue(result.error)]);
   if (!result.messages?.[0]?.id) throw new SendValidationError([providerIssue(undefined)]);
-  return { success: true, messageId: result.messages[0].id as string, phoneNumber: formattedPhone, template };
+  return { success: true, messageId: result.messages[0].id as string, phoneNumber: formattedPhone, template, definition: resolvedDefinition };
 }

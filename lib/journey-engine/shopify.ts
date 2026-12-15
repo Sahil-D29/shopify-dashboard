@@ -1,3 +1,4 @@
+import { recordOutboundTemplate } from '@/lib/chat/record-outbound';
 import { journeyShopifyClient } from './store-client';
 import { sendTemplate } from '@/lib/whatsapp/template-send';
 import { errorIssues, type SendIssue } from '@/lib/whatsapp/issues';
@@ -94,6 +95,17 @@ export async function sendWhatsAppMessage(payload: SendWhatsAppPayload): Promise
     const result = await sendTemplate(payload.storeId ?? '', payload.to, {
       templateName: payload.template, templateLanguage: payload.language, components: payload.components, ...payload.input,
     }, payload.context);
+    if (payload.storeId) {
+      await recordOutboundTemplate({
+        storeId: payload.storeId,
+        phone: payload.to,
+        messageId: result.messageId,
+        templateName: payload.template,
+        template: result.template,
+        definition: result.definition,
+        source: 'journey',
+      });
+    }
     return { ...result, wabaMessageId: result.messageId };
   } catch (error) {
     const issues = errorIssues(error);

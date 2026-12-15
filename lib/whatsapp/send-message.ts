@@ -9,7 +9,8 @@ import { prisma } from '@/lib/prisma';
 import { resolveWhatsAppConfig, META_GRAPH_API_VERSION } from '@/lib/config/whatsapp-config-resolver';
 import { graphUrl } from './graph';
 import { normalizePhone } from './normalize-phone';
-import { prepareTemplate } from './template-send';
+import { prepareTemplateWithDefinition } from './template-send';
+import { renderTemplateText } from './template-render';
 import type { TemplateInput } from './template-payload';
 import { configurationIssue, errorIssues, providerIssue, SendValidationError, type SendIssue } from './issues';
 export type SendMessageType = 'text' | 'template' | 'image' | 'video' | 'document' | 'audio';
@@ -62,11 +63,14 @@ export async function sendWhatsAppMessage(opts: SendMessageOptions): Promise<Sen
   try {
     // Build the message payload based on type
     const payload = buildMessagePayload(opts, formattedPhone);
+    let renderedTemplate: { text: string; buttons: string[] } | null = null;
     if (opts.type === 'template') {
-      payload.template = await prepareTemplate(opts.storeId, {
+      const prepared = await prepareTemplateWithDefinition(opts.storeId, {
         templateName: opts.templateName, templateLanguage: opts.templateLanguage,
         components: opts.templateComponents, ...opts.templateInput,
       });
+      payload.template = prepared.payload;
+      renderedTemplate = renderTemplateText(prepared.definition, prepared.payload);
     }
 
     // Send via Meta Graph API (appsecret_proof appended when app secret is set)
@@ -112,7 +116,7 @@ export async function sendWhatsAppMessage(opts: SendMessageOptions): Promise<Sen
 
     const whatsappMessageId = result?.messages?.[0]?.id || null;
     if (!whatsappMessageId) throw new SendValidationError([providerIssue(undefined)]);
-    const messageContent = opts.content || opts.caption || opts.templateName || '';
+    const messageContent = opts.content || opts.caption || renderedTemplate?.text || opts.templateName || '';
     const preview = messageContent.substring(0, 100);
 
     // Create message record in DB
@@ -131,6 +135,7 @@ export async function sendWhatsAppMessage(opts: SendMessageOptions): Promise<Sen
         whatsappMessageId,
         status: 'SENT',
         sentBy: opts.sentBy || null,
+        ...(renderedTemplate?.buttons.length ? { metadata: { templateButtons: renderedTemplate.buttons } } : {}),
       },
     });
 

@@ -6,6 +6,8 @@ import { prisma } from '@/lib/prisma';
 import { getCurrentStoreId } from '@/lib/tenant/api-helpers';
 import { getUserContext } from '@/lib/user-context';
 import { sendWhatsAppMessage } from '@/lib/whatsapp/send-message';
+import { getDisplayTemplateDefinitions } from '@/lib/whatsapp/template-send';
+import { findDefinition, renderTemplateText } from '@/lib/whatsapp/template-render';
 
 export async function GET(
   request: NextRequest,
@@ -59,7 +61,7 @@ export async function GET(
     const nextCursor = hasMore ? messages[messages.length - 1].id : null;
 
     return NextResponse.json({
-      messages,
+      messages: await withTemplateText(storeId, messages),
       pagination: {
         hasMore,
         nextCursor,
@@ -147,4 +149,35 @@ export async function POST(
     console.error('Error sending message:', error);
     return NextResponse.json({ error: 'Failed to send message' }, { status: 500 });
   }
+}
+
+/**
+ * Older template messages were stored with only the template name. Fill in the
+ * template's real text (and button labels) from the store's Meta definitions.
+ */
+async function withTemplateText<T extends { templateName: string | null; content: string; templateData: unknown; metadata: unknown }>(
+  storeId: string,
+  messages: T[],
+): Promise<T[]> {
+  const needsText = messages.some(m => m.templateName && (!m.content || m.content === m.templateName));
+  if (!needsText) return messages;
+  let definitions: Awaited<ReturnType<typeof getDisplayTemplateDefinitions>> = [];
+  try {
+    definitions = await getDisplayTemplateDefinitions(storeId);
+  } catch {
+    return messages;
+  }
+  return messages.map(message => {
+    if (!message.templateName || (message.content && message.content !== message.templateName)) return message;
+    const definition = findDefinition(definitions, message.templateName, message.templateData);
+    if (!definition) return message;
+    const rendered = renderTemplateText(definition, message.templateData);
+    if (!rendered.text) return message;
+    const metadata = (message.metadata && typeof message.metadata === 'object' ? message.metadata : {}) as Record<string, unknown>;
+    return {
+      ...message,
+      content: rendered.text,
+      metadata: rendered.buttons.length && !metadata.templateButtons ? { ...metadata, templateButtons: rendered.buttons } : message.metadata,
+    };
+  });
 }

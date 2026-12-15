@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { recordOutboundTemplate } from '@/lib/chat/record-outbound';
 import { resolveWhatsAppConfig, META_GRAPH_API_VERSION } from '@/lib/config/whatsapp-config-resolver';
 import { graphUrl } from '@/lib/whatsapp/graph';
 import { sendTemplate } from '@/lib/whatsapp/template-send';
@@ -26,6 +27,7 @@ export async function sendWithSmartWindow(params: {
   try {
     if (!usedFreeForm) {
       const sent = await sendTemplate(params.storeId, params.phone, { ...params.templateInput, templateName: params.templateName, templateLanguage: params.templateLanguage ?? params.templateInput?.templateLanguage, components: params.templateComponents }, params.context);
+      await recordOutboundTemplate({ storeId: params.storeId, phone: params.phone, messageId: sent.messageId, templateName: params.templateName, template: sent.template, definition: sent.definition, source: 'campaign' });
       return { success: true, usedFreeForm: false, messageId: sent.messageId };
     }
     const resolved = await resolveWhatsAppConfig(params.storeId);
@@ -39,6 +41,7 @@ export async function sendWithSmartWindow(params: {
     if (!response.ok || !result.messages?.[0]?.id) {
       const failure = providerIssue(result.error); return { success: false, usedFreeForm, error: failure.message, issues: [failure] };
     }
+    await recordOutboundTemplate({ storeId: params.storeId, phone: params.phone, messageId: result.messages[0].id, text: params.freeFormBody, source: 'campaign' });
     return { success: true, usedFreeForm, messageId: result.messages[0].id };
   } catch (error) { const issues = errorIssues(error); return { success: false, usedFreeForm, error: issues[0].message, issues }; }
 }

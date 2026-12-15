@@ -12,6 +12,9 @@ interface MessageBubbleProps {
 export function MessageBubble({ message }: MessageBubbleProps) {
   const isOutbound = message.direction === 'OUTBOUND';
   const time = format(new Date(message.createdAt), 'HH:mm');
+  const meta = (message.metadata && typeof message.metadata === 'object' ? message.metadata : {}) as Record<string, unknown>;
+  const templateButtons = Array.isArray(meta.templateButtons) ? (meta.templateButtons as unknown[]).map(String) : [];
+  const automationSource = meta.source === 'journey' ? 'Journey' : meta.source === 'campaign' ? 'Campaign' : null;
 
   return (
     <div className={cn('flex', isOutbound ? 'justify-end' : 'justify-start')}>
@@ -56,16 +59,28 @@ export function MessageBubble({ message }: MessageBubbleProps) {
           </div>
         )}
 
-        {/* Template indicator */}
-        {message.templateName && (
+        {/* Template / automation indicator */}
+        {(message.templateName || automationSource) && (
           <div className="mb-1 text-[10px] font-medium text-gray-400 uppercase">
-            Template: {message.templateName}
+            {automationSource ? `${automationSource} · ` : ''}
+            {message.templateName ? `Template: ${message.templateName}` : 'Automated'}
           </div>
         )}
 
-        {/* Message content */}
+        {/* Message content (WhatsApp *bold* / _italic_ formatting) */}
         {message.content && (
-          <p className="whitespace-pre-wrap break-words">{message.content}</p>
+          <p className="whitespace-pre-wrap break-words">{formatWhatsAppText(message.content)}</p>
+        )}
+
+        {/* Template buttons */}
+        {templateButtons.length > 0 && (
+          <div className="mt-2 flex flex-col gap-1 border-t border-black/5 pt-2">
+            {templateButtons.map((label, index) => (
+              <span key={index} className="rounded-md bg-white/70 px-2 py-1 text-center text-xs font-medium text-blue-600">
+                {label}
+              </span>
+            ))}
+          </div>
         )}
 
         {/* Time & status */}
@@ -93,4 +108,13 @@ function StatusIcon({ status }: { status: string }) {
     default:
       return null;
   }
+}
+
+/** Render WhatsApp-style *bold* and _italic_ markers as text styling. */
+function formatWhatsAppText(text: string) {
+  return text.split(/(\*[^*\n]+\*|_[^_\n]+_)/g).map((part, index) => {
+    if (/^\*[^*\n]+\*$/.test(part)) return <strong key={index}>{part.slice(1, -1)}</strong>;
+    if (/^_[^_\n]+_$/.test(part)) return <em key={index}>{part.slice(1, -1)}</em>;
+    return part;
+  });
 }
