@@ -13,6 +13,7 @@ import { AssignmentDropdown } from '@/components/chat/AssignmentDropdown';
 import { TemplatePicker } from '@/components/chat/TemplatePicker';
 import { useConversation } from '@/lib/hooks/useChat';
 import { useSSE } from '@/lib/hooks/useSSE';
+import { useCurrentStoreId } from '@/lib/tenant/tenant-context';
 import type { SSEEvent } from '@/lib/types/chat';
 import { useQueryClient } from '@tanstack/react-query';
 
@@ -27,28 +28,13 @@ const queryClient = new QueryClient({
 
 function ChatPageInner() {
   const { data: session } = useSession();
-  const [storeId, setStoreId] = useState<string | null>(null);
+  // Current store comes from the tenant context (same as every other page).
+  const storeId = useCurrentStoreId();
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [showSidebar, setShowSidebar] = useState(true);
   const [showAssignment, setShowAssignment] = useState(false);
   const [showTemplatePicker, setShowTemplatePicker] = useState(false);
   const qc = useQueryClient();
-
-  // Load storeId from cookie/header
-  useEffect(() => {
-    const fetchStoreId = async () => {
-      try {
-        const res = await fetch('/api/tenant/current');
-        if (res.ok) {
-          const data = await res.json();
-          setStoreId(data.storeId || null);
-        }
-      } catch {
-        // Fallback
-      }
-    };
-    fetchStoreId();
-  }, []);
 
   const { data: convData } = useConversation(activeConversationId);
   const conversation = convData?.conversation;
