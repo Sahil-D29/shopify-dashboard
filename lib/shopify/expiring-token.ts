@@ -228,9 +228,9 @@ export async function migrateNonExpiringToken(storeId: string): Promise<{ migrat
 }
 
 /** Migrate every store that still holds a non-expiring token. */
-export async function migrateAllNonExpiringTokens() {
+export async function migrateAllNonExpiringTokens(options: { activeOnly?: boolean } = {}) {
   const stores = await prisma.store.findMany({
-    where: { refreshToken: null, accessToken: { notIn: PLACEHOLDER_TOKENS } },
+    where: { refreshToken: null, accessToken: { notIn: PLACEHOLDER_TOKENS }, ...(options.activeOnly ? { isActive: true } : {}) },
     select: { id: true, shopifyDomain: true },
   });
   const results: Array<{ shop: string; migrated: boolean; reason?: string; error?: string }> = [];
