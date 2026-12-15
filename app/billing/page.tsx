@@ -474,8 +474,8 @@ export default function BillingPage() {
               {selectedPlan && (
                 <>
                   <div className="border-t pt-2 mt-2 text-xs text-muted-foreground space-y-1">
-                    <p>{selectedPlan.messagesPerMonth?.toLocaleString() || '0'} messages/month</p>
-                    <p>{selectedPlan.campaignsPerMonth || '0'} campaigns/month</p>
+                    <p>{selectedPlan.messagesPerMonth === -1 ? 'Unlimited' : selectedPlan.messagesPerMonth?.toLocaleString() || '0'} messages/month</p>
+                    <p>{selectedPlan.campaignsPerMonth === -1 ? 'Unlimited' : selectedPlan.campaignsPerMonth || '0'} campaigns/month</p>
                     {selectedPlan.whatsappAutomation && <p>WhatsApp Automation</p>}
                     {selectedPlan.advancedSegmentation && <p>Advanced Segmentation</p>}
                   </div>
