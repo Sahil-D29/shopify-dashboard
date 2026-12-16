@@ -7,6 +7,16 @@ export const SIDEBAR_CATALOG = [
     routePrefixes: ['/', '/dashboard'],
   },
   {
+    // Not a menu link: the "Sending issues" status box on the dashboard, campaign and
+    // journey pages, shown or hidden per store like the menu items.
+    key: 'sending_issues',
+    label: 'Dashboard - Sending issues',
+    group: 'main',
+    parentKey: 'dashboard',
+    href: '/',
+    routePrefixes: [],
+  },
+  {
     key: 'chat',
     label: 'Live Chat',
     group: 'main',

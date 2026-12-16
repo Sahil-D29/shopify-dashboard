@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { AlertTriangle, CheckCircle2, ChevronRight, Loader2, RefreshCw } from 'lucide-react';
 import { useTenant } from '@/lib/tenant/tenant-context';
+import { useSidebarItemEnabled } from '@/components/providers/AppConfigProvider';
 import { issueHref, type IssueRecord } from '@/lib/whatsapp/issue-records';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 
@@ -25,7 +26,20 @@ type IssuesData = {
  * Sending issues as a compact status box; clicking it opens the full list in a dialog.
  * `failuresOnly` (campaign "Failed messages" tab) keeps the inline list.
  */
-export default function SendIssuesPanel({ kind, resourceId, failuresOnly = false }: { kind?: 'campaign' | 'journey'; resourceId?: string; failuresOnly?: boolean }) {
+type SendIssuesPanelProps = { kind?: 'campaign' | 'journey'; resourceId?: string; failuresOnly?: boolean };
+
+/**
+ * The "Sending issues" box can be shown or hidden per store from Super Admin → Sidebar
+ * visibility ("Dashboard - Sending issues"). The campaign "Failed messages" list
+ * (failuresOnly) always shows, since it is that page's content rather than a status box.
+ */
+export default function SendIssuesPanel(props: SendIssuesPanelProps) {
+  const enabled = useSidebarItemEnabled('sending_issues');
+  if (!enabled && !props.failuresOnly) return null;
+  return <SendIssuesPanelContent {...props} />;
+}
+
+function SendIssuesPanelContent({ kind, resourceId, failuresOnly = false }: SendIssuesPanelProps) {
   const { currentStore } = useTenant();
   const [page, setPage] = useState(1);
   const [revision, setRevision] = useState(0);
