@@ -5,7 +5,7 @@ import { getCurrentStoreId } from '@/lib/tenant/api-helpers';
 import { validateTenantAccess } from '@/lib/tenant/tenant-middleware';
 import { createRazorpayOrder, getRazorpayKeyId, isRazorpayConfigured } from '@/lib/razorpay';
 import { createCheckoutSession } from '@/lib/stripe';
-import { isShopifyBilledStore, buildManagedPricingUrl } from '@/lib/shopify-billing';
+import { isShopifyBilledStore, buildManagedPricingUrl, SHOPIFY_BILLING_STORE_SELECT } from '@/lib/shopify-billing';
 import { getAppSettings } from '@/lib/app-config';
 
 export const dynamic = 'force-dynamic';
@@ -175,7 +175,7 @@ export async function POST(request: NextRequest) {
     step = 'check-shopify-billing';
     const store = await prisma.store.findUnique({
       where: { id: storeId },
-      select: { id: true, shopifyDomain: true, accessToken: true },
+      select: { id: true, ...SHOPIFY_BILLING_STORE_SELECT },
     });
 
     if (store && isShopifyBilledStore(store)) {

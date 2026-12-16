@@ -68,6 +68,7 @@ async function resolveStoreId(request: NextRequest, userId: string): Promise<str
       storeName,
       accessToken: 'none',
       scope: '',
+      installSource: 'whatsapp',
       ownerId: userId,
       isActive: true,
     },

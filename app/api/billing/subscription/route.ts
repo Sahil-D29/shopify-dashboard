@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isShopifyBilledStore, SHOPIFY_BILLING_STORE_SELECT } from '@/lib/shopify-billing';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { getCurrentStoreId } from '@/lib/tenant/api-helpers';
@@ -29,15 +30,11 @@ export async function GET(request: NextRequest) {
     // Check if this is a Shopify-billed store
     const store = await prisma.store.findUnique({
       where: { id: storeId },
-      select: { shopifyDomain: true, accessToken: true },
+      select: SHOPIFY_BILLING_STORE_SELECT,
     });
 
-    // Compute isShopifyStore early so we can return it even when there's no subscription yet
-    const isShopifyStore = !!(
-      store?.shopifyDomain?.endsWith('.myshopify.com') &&
-      !store?.shopifyDomain?.startsWith('default-') &&
-      store?.accessToken
-    );
+    // Shopify-billed (App Store install) or Razorpay. Returned even when there's no subscription yet.
+    const isShopifyStore = !!store && isShopifyBilledStore(store);
 
     // Shopify is the source of truth for Managed Pricing. Reconcile the local
     // record against Shopify's actual subscription before returning so the page

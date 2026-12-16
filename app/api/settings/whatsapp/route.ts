@@ -238,6 +238,7 @@ export async function POST(request: NextRequest) {
             storeName: 'My Store',
             accessToken: 'pending',
             scope: 'pending',
+            installSource: 'whatsapp',
             isActive: true,
             ownerId,
           },

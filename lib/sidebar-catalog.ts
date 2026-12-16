@@ -24,6 +24,13 @@ export const SIDEBAR_CATALOG = [
     routePrefixes: ['/chat'],
   },
   {
+    key: 'media',
+    label: 'Media Library',
+    group: 'main',
+    href: '/media',
+    routePrefixes: ['/media'],
+  },
+  {
     key: 'customers',
     label: 'Customers',
     group: 'main',

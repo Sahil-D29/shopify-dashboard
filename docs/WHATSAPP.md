@@ -103,6 +103,30 @@ Uses Meta Graph API: `https://graph.facebook.com/v18.0/{phoneNumberId}/messages`
 - Implemented in `lib/whatsapp/embedded-signup.ts`
 - Configured via Settings page
 
+## Live Chat CRM: 24h window, media, voice notes, library, contact profile
+
+**24-hour service window** (`lib/whatsapp/service-window.ts`)
+- The window runs from the customer's last INBOUND message. Inside it any message (text, media) can be sent; outside it Meta only accepts approved templates (error 131047).
+- The composer shows "Window open · Xh left" or "Window closed". When closed:
+  - Send opens the template picker (`components/chat/TemplatePicker.tsx`) prefilled with what the agent typed.
+  - "Send when they reply" saves the message with status `QUEUED`; the inbound webhook calls `flushQueuedReplies` (`lib/whatsapp/queued-replies.ts`) the moment the customer writes again.
+- `/api/chat/conversations/[id]/messages` and `/api/chat/send-media` return 409 `WINDOW_CLOSED` instead of letting Meta fail the message.
+- Starter Utility follow-up templates (EN + HI) live in `lib/whatsapp/starter-templates.ts`; the picker's "Add ready-made follow-up templates" button submits them via `/api/chat/starter-templates`.
+- "New message" in the inbox (`NewChatDialog`) sends a template to any contact or typed number (`/api/chat/send-template` accepts `contactId` or `phone`; opted-out numbers are refused).
+
+**Media storage (Cloudflare R2)** (`lib/storage/r2.ts`)
+- Env: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` (optional `R2_PUBLIC_BASE_URL`). Without them uploads return 503 and the Media page shows a setup notice.
+- Keys: `stores/<storeId>/(chat|library|inbound)/<yyyy-mm>/<uuid>.<ext>`. Messages store `mediaUrl = "r2:<key>"`; `send-message.ts` turns it into a 1-hour signed link for Meta after checking the key belongs to the store (`keyBelongsToStore`).
+- Viewing: `GET /api/media/<key>` checks ownership and redirects to a signed URL. Permanent links for campaign/journey headers: `/api/media/public/<key>?sig=` (HMAC with `MEDIA_LINK_SECRET` or `NEXTAUTH_SECRET`, public route in `proxy.ts`).
+- Limits (`lib/whatsapp/media-rules.ts`): image 5 MB JPG/PNG, video 16 MB MP4/3GP, audio 16 MB, document 100 MB. Browser aliases (`audio/x-m4a`, `image/jpg`, …) are normalised.
+- Inbound media: the webhook stores `metadata.waMediaId` at once, then (`after()`) downloads it from Meta and saves it to R2 (`lib/whatsapp/inbound-media.ts`). If that fails, `/api/media/wa/<messageId>` streams it from Meta on view (Meta keeps media ~30 days).
+
+**Voice notes** (`components/chat/VoiceRecorder.tsx`): recorded with MediaRecorder; anything not already OGG/Opus is converted with `ffmpeg-static` in `/api/media/upload` (`purpose=voice`, `lib/media/voice.ts`) so WhatsApp plays it as a voice note.
+
+**Media library**: every upload and received file is a `MediaAsset` row. `/media` page (sidebar key `media`) lists saved files and chat files; the chat paperclip menu has "From media library".
+
+**Contact profile** (`/contacts/[id]`): Timeline (`lib/contacts/activity.ts`, shared with the chat sidebar), Messages, Notes and Media tabs. Notes support `@mentions` (`lib/notifications/mentions.ts`), which create `UserNotification` rows shown by the sidebar bell (`/api/notifications`).
+
 ## Webhook Handler
 `/api/webhooks/whatsapp` receives:
 - Inbound messages (text, media, interactive)

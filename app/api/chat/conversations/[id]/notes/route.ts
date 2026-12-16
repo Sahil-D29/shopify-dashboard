@@ -1,6 +1,7 @@
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
+import { notifyMentions } from '@/lib/notifications/mentions';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getCurrentStoreId } from '@/lib/tenant/api-helpers';
@@ -104,6 +105,24 @@ export async function POST(
         },
       },
     });
+
+    // Notify teammates @mentioned in the note.
+    try {
+      const contact = await prisma.contact.findUnique({
+        where: { id: conversation.contactId },
+        select: { name: true, firstName: true, phone: true },
+      });
+      await notifyMentions({
+        storeId,
+        authorId: userContext.userId,
+        authorName: note.creator?.name || note.creator?.email || 'A teammate',
+        content: note.content,
+        contactName: contact?.name || contact?.firstName || contact?.phone || 'a customer',
+        link: `/chat?c=${conversationId}`,
+      });
+    } catch (mentionError) {
+      console.error('[notes] mention notifications failed:', mentionError);
+    }
 
     return NextResponse.json({ note }, { status: 201 });
   } catch (error) {

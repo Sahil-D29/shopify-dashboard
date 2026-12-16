@@ -154,6 +154,17 @@ Optional; add when you need email sending.
 | **NEXT_PUBLIC_USE_UNIFIED_TRIGGER** / **USE_UNIFIED_TRIGGER** | No | Feature flag |
 | **NEXT_PUBLIC_JOURNEY_TRIGGER_V2** / **JOURNEY_TRIGGER_V2** | No | Feature flag |
 
+### Media storage (Cloudflare R2) — Live Chat files, voice notes, Media Library
+
+| Variable | Required | Description |
+|----------|----------|-------------|
+| **R2_ACCOUNT_ID** | For media | Cloudflare account id (R2 → Overview). |
+| **R2_ACCESS_KEY_ID** | For media | R2 API token access key (Object Read & Write on the bucket). |
+| **R2_SECRET_ACCESS_KEY** | For media | R2 API token secret. |
+| **R2_BUCKET** | For media | Bucket name, e.g. `dorza-media`. Keep it private; the app hands out signed links. |
+| **R2_PUBLIC_BASE_URL** | No | Only if the bucket has a public domain. |
+| **MEDIA_LINK_SECRET** | No | Signs permanent media links; falls back to NEXTAUTH_SECRET. |
+
 ---
 
 ## Summary: what to put in .env.local (you)

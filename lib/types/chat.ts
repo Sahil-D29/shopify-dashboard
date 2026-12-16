@@ -3,7 +3,7 @@
 export type ConversationStatus = 'OPEN' | 'PENDING' | 'RESOLVED' | 'CLOSED';
 export type MessageDirection = 'INBOUND' | 'OUTBOUND';
 export type MessageType = 'TEXT' | 'IMAGE' | 'VIDEO' | 'DOCUMENT' | 'AUDIO' | 'TEMPLATE' | 'INTERACTIVE' | 'LOCATION' | 'STICKER';
-export type MessageStatus = 'PENDING' | 'SENT' | 'DELIVERED' | 'READ' | 'FAILED';
+export type MessageStatus = 'PENDING' | 'SENT' | 'DELIVERED' | 'READ' | 'FAILED' | 'QUEUED';
 
 export interface ConversationContact {
   id: string;
@@ -36,6 +36,8 @@ export interface Conversation {
   contact?: ConversationContact;
   assignedUser?: { id: string; name: string; email: string } | null;
   _count?: { messages: number };
+  /** When the customer last wrote to us; the WhatsApp 24h service window runs from here. */
+  lastInboundAt?: string | null;
 }
 
 export interface Message {
@@ -143,6 +145,8 @@ export interface SendMessageRequest {
   mediaType?: string;
   templateName?: string;
   templateData?: Record<string, unknown>;
+  /** Window closed: keep the reply and send it when the customer next writes. */
+  queue?: boolean;
 }
 
 // Send message response

@@ -5,21 +5,55 @@ const SHOPIFY_BILLING_TEST = process.env.SHOPIFY_BILLING_TEST === 'true';
 // ─── Detection ──────────────────────────────────────────────────
 
 /**
- * Determine if a store should be billed through Shopify Billing API.
- * True for stores installed from the Shopify App Store (have a real
- * myshopify.com domain and a valid access token).
+ * Determine if a store must be billed through Shopify (Managed Pricing, USD).
+ *
+ * Only stores installed from the Shopify App Store (OAuth install of our public app,
+ * `installSource === 'shopify_app'`) are billed by Shopify. Everyone else — stores
+ * connected with a pasted custom-app token, WhatsApp-only / website clients — pays
+ * in INR through Razorpay.
+ *
+ * Stores created before `installSource` existed (null) fall back to
+ * `looksLikeAppStoreInstall`.
  */
 export function isShopifyBilledStore(store: {
   shopifyDomain?: string | null;
   accessToken?: string | null;
+  installSource?: string | null;
+  refreshToken?: string | null;
+  scope?: string | null;
+}): boolean {
+  if (store.installSource) return store.installSource === 'shopify_app';
+  return looksLikeAppStoreInstall(store);
+}
+
+/**
+ * Heuristic for stores connected before `installSource` was recorded: a real myshopify.com
+ * store that either has an expiring-token refresh token (only our OAuth install gets one) or
+ * was granted our public app's scopes. Shopify stores granted scopes in compressed form, so
+ * an OAuth install of our app reads "write_products,write_orders,write_customers,…", while
+ * pasted custom-app tokens carry the merchant's own list (usually starting with read_…).
+ */
+export function looksLikeAppStoreInstall(store: {
+  shopifyDomain?: string | null;
+  accessToken?: string | null;
+  refreshToken?: string | null;
+  scope?: string | null;
 }): boolean {
   const domain = store.shopifyDomain || '';
-  return (
-    domain.endsWith('.myshopify.com') &&
-    !domain.startsWith('default-') &&
-    !!store.accessToken
-  );
+  if (!domain.endsWith('.myshopify.com') || domain.startsWith('default-') || !store.accessToken) return false;
+  if (store.refreshToken) return true;
+  const granted = (store.scope || '').split(',').map(s => s.trim());
+  return granted[0] === 'write_products' && granted.includes('write_orders') && granted.includes('write_customers');
 }
+
+/** Prisma `select` with every field isShopifyBilledStore needs. */
+export const SHOPIFY_BILLING_STORE_SELECT = {
+  shopifyDomain: true,
+  accessToken: true,
+  installSource: true,
+  refreshToken: true,
+  scope: true,
+} as const;
 
 // ─── Managed Pricing (Shopify App Pricing) ─────────────────────
 

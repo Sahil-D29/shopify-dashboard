@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
-import { Search, Loader2, SlidersHorizontal, X } from 'lucide-react';
+import { Search, Loader2, SlidersHorizontal, X, SquarePen } from 'lucide-react';
 import { useConversations } from '@/lib/hooks/useChat';
 import { ConversationItem } from './ConversationItem';
 import type { ChatFilters, ConversationStatus } from '@/lib/types/chat';
@@ -48,9 +48,11 @@ interface ChatInboxProps {
   storeId: string | null;
   activeConversationId: string | null;
   onSelectConversation: (id: string) => void;
+  /** Start a chat with any contact or number (sends a template). */
+  onNewMessage?: () => void;
 }
 
-export function ChatInbox({ storeId, activeConversationId, onSelectConversation }: ChatInboxProps) {
+export function ChatInbox({ storeId, activeConversationId, onSelectConversation, onNewMessage }: ChatInboxProps) {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<ChatFilters['status']>('ALL');
   const [extra, setExtra] = useState<ExtraFilters>(DEFAULT_FILTERS);
@@ -101,7 +103,19 @@ export function ChatInbox({ storeId, activeConversationId, onSelectConversation 
     <div className="flex h-full w-80 flex-col border-r bg-white">
       {/* Header */}
       <div className="border-b px-4 py-3">
-        <h2 className="text-lg font-semibold text-gray-900">Inbox</h2>
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-semibold text-gray-900">Inbox</h2>
+          {onNewMessage && (
+            <button
+              onClick={onNewMessage}
+              className="flex items-center gap-1 rounded-md bg-green-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-green-700"
+              title="Message any customer"
+            >
+              <SquarePen className="h-3.5 w-3.5" />
+              New message
+            </button>
+          )}
+        </div>
         {/* Search + filters */}
         <div className="relative mt-2 flex gap-2" ref={panelRef}>
           <div className="relative flex-1">

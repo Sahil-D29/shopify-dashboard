@@ -1,6 +1,7 @@
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
+import { getLastInboundAt, isServiceWindowOpen } from '@/lib/whatsapp/service-window';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getCurrentStoreId } from '@/lib/tenant/api-helpers';
@@ -99,6 +100,7 @@ export async function POST(
       templateName,
       templateLanguage,
       templateComponents,
+      queue,
     } = body;
 
     // Verify conversation belongs to this store and get contact info
@@ -113,6 +115,39 @@ export async function POST(
 
     if (!conversation) {
       return NextResponse.json({ error: 'Conversation not found' }, { status: 404 });
+    }
+
+    // WhatsApp only accepts free-form (non-template) messages within 24h of the customer's last message.
+    const isTemplate = String(type).toUpperCase() === 'TEMPLATE';
+    if (!isTemplate) {
+      const lastInboundAt = await getLastInboundAt(conversationId);
+      if (!isServiceWindowOpen(lastInboundAt)) {
+        if (queue) {
+          // "Send when they reply": keep it, send it the moment the customer writes again.
+          const queued = await prisma.message.create({
+            data: {
+              conversationId,
+              contactId: conversation.contactId,
+              storeId,
+              direction: 'OUTBOUND',
+              type: String(type).toUpperCase() as any,
+              content: content ?? '',
+              mediaUrl: mediaUrl ?? null,
+              mediaType: mediaType ?? null,
+              status: 'QUEUED',
+              sentBy: userContext.userId,
+            },
+          });
+          return NextResponse.json({ success: true, queued: true, dbMessageId: queued.id });
+        }
+        return NextResponse.json(
+          {
+            error: 'The 24-hour window is closed. Send an approved template, or queue this reply to go out when the customer writes again.',
+            code: 'WINDOW_CLOSED',
+          },
+          { status: 409 },
+        );
+      }
     }
 
     const result = await sendWhatsAppMessage({

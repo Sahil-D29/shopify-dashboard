@@ -28,6 +28,8 @@ export async function proxy(request: NextRequest) {
   const isApiWebhook = pathname.startsWith("/api/webhooks");
   const isApiCron = pathname.startsWith("/api/cron");
   const isPublicApi = pathname.startsWith("/api/public");
+  // Signed permanent media links (Meta fetches campaign media from these without a session).
+  const isPublicMedia = pathname.startsWith("/api/media/public/");
   const isApiTracking = pathname === "/api/tracking/events";
   const isShopifyAppProxy = pathname.startsWith("/api/journey-click/");
   const isDisabledDebugApi = [
@@ -39,7 +41,7 @@ export async function proxy(request: NextRequest) {
     "/api/test-route",
   ].includes(pathname);
 
-  if (isApiAuth || isApiHealth || isApiWebhook || isApiCron || isPublicApi || isApiTracking || isShopifyAppProxy || isDisabledDebugApi || isApiAdminAuth) {
+  if (isApiAuth || isApiHealth || isApiWebhook || isApiCron || isPublicApi || isPublicMedia || isApiTracking || isShopifyAppProxy || isDisabledDebugApi || isApiAdminAuth) {
     return NextResponse.next();
   }
 

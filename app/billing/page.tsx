@@ -276,24 +276,9 @@ export default function BillingPage() {
               Shopify Billing (USD)
             </Badge>
           ) : (
-            <div className="flex items-center gap-1 rounded-lg border p-1">
-              <button
-                className={`px-3 py-1 rounded text-sm font-medium transition-colors ${
-                  currency === 'INR' ? 'bg-indigo-600 text-white' : 'text-gray-600 hover:bg-gray-100'
-                }`}
-                onClick={() => setCurrency('INR')}
-              >
-                ₹ INR
-              </button>
-              <button
-                className={`px-3 py-1 rounded text-sm font-medium transition-colors ${
-                  currency === 'USD' ? 'bg-indigo-600 text-white' : 'text-gray-600 hover:bg-gray-100'
-                }`}
-                onClick={() => setCurrency('USD')}
-              >
-                $ USD
-              </button>
-            </div>
+            <Badge variant="outline" className="text-sm px-3 py-1 bg-indigo-50 border-indigo-300 text-indigo-700">
+              ₹ INR · Razorpay
+            </Badge>
           )}
         </div>
       </div>

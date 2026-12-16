@@ -56,7 +56,14 @@ export async function GET(
       return NextResponse.json({ error: 'Conversation not found' }, { status: 404 });
     }
 
-    return NextResponse.json({ conversation });
+    // The WhatsApp 24h customer-service window runs from the customer's last message.
+    const lastInbound = await prisma.message.findFirst({
+      where: { conversationId: id, direction: 'INBOUND' },
+      orderBy: { createdAt: 'desc' },
+      select: { createdAt: true },
+    });
+
+    return NextResponse.json({ conversation: { ...conversation, lastInboundAt: lastInbound?.createdAt ?? null } });
   } catch (error) {
     console.error('Error fetching conversation:', error);
     return NextResponse.json({ error: 'Failed to fetch conversation' }, { status: 500 });

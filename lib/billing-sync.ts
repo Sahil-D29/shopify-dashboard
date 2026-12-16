@@ -1,6 +1,6 @@
 import { prisma } from '@/lib/prisma';
 import { getStoreAccessToken } from '@/lib/shopify/expiring-token';
-import { getActiveShopifySubscription, mapShopifyStatus } from '@/lib/shopify-billing';
+import { getActiveShopifySubscription, mapShopifyStatus, isShopifyBilledStore, SHOPIFY_BILLING_STORE_SELECT } from '@/lib/shopify-billing';
 
 const normalise = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
 
@@ -44,13 +44,11 @@ export interface ReconcileResult {
 export async function reconcileShopifySubscription(storeId: string): Promise<ReconcileResult> {
   const store = await prisma.store.findUnique({
     where: { id: storeId },
-    select: { id: true, shopifyDomain: true, accessToken: true },
+    select: { id: true, ...SHOPIFY_BILLING_STORE_SELECT },
   });
 
-  const isShopify =
-    !!store?.shopifyDomain?.endsWith('.myshopify.com') &&
-    !store.shopifyDomain.startsWith('default-') &&
-    !!store.accessToken;
+  // Only App Store installs are billed by Shopify; never reconcile a Razorpay store against Shopify.
+  const isShopify = !!store && isShopifyBilledStore(store);
   if (!store || !isShopify) return { changed: false, status: 'SKIPPED' };
 
   let token = store.accessToken!;

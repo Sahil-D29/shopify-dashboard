@@ -17,6 +17,7 @@ import {
 } from '@/components/ui/dialog';
 import ContactForm, { type ContactFormData } from '@/components/contacts/ContactForm';
 import ContactTagManager from '@/components/contacts/ContactTagManager';
+import { ContactProfileTabs } from '@/components/contacts/ContactProfileTabs';
 import {
   ArrowLeft,
   Pencil,
@@ -81,9 +82,6 @@ function webhookSourceNames(metadata?: Record<string, unknown> | null): string[]
     .filter((name): name is string => typeof name === 'string' && Boolean(name));
 }
 
-const eventLabel = (name: string) => name === 'abandoned_cart'
-  ? 'Abandoned Cart'
-  : name.replace(/^custom:/, '').replace(/[_/]+/g, ' ').replace(/\b\w/g, letter => letter.toUpperCase());
 
 const optInColors: Record<string, string> = {
   OPTED_IN: 'bg-green-50 text-green-700 border-green-200',
@@ -430,48 +428,8 @@ export default function ContactDetailPage() {
             )}
           </div>
 
-          {/* Activity / Timeline */}
-          <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm sm:p-6">
-            <h2 className="text-lg font-semibold text-gray-900 mb-4">
-              Activity {contact.events?.length ? `(${contact.events.length})` : ''}
-            </h2>
-            {contact.events && contact.events.length > 0 ? (
-              <ul className="space-y-3">
-                {contact.events.map((ev) => {
-                  const title =
-                    ev.resourceTitle ||
-                    (ev.metadata && typeof ev.metadata === 'object' ? (ev.metadata as any).title : undefined);
-                  return (
-                    <li key={ev.id} className="flex min-w-0 items-start gap-3 border-b border-gray-100 pb-3 last:border-0">
-                      <div className="mt-0.5 flex h-7 w-7 items-center justify-center rounded-full bg-blue-50 text-blue-600">
-                        <MessageSquare className="h-3.5 w-3.5" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="flex items-center gap-2 text-sm font-medium text-gray-900">
-                          {eventLabel(ev.eventType)}
-                          {typeof ev.metadata?.webhookIntegrationName === 'string' && (
-                            <Badge variant="outline" className="border-sky-200 bg-sky-50 px-1.5 py-0 text-[9px] text-sky-700">
-                              {ev.metadata.webhookIntegrationName}
-                            </Badge>
-                          )}
-                        </p>
-                        {title && <p className="truncate text-xs text-gray-500">{title}</p>}
-                      </div>
-                      <span className="shrink-0 whitespace-nowrap text-xs text-gray-400">
-                        {format(new Date(ev.createdAt), 'MMM d, h:mm a')}
-                      </span>
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : (
-              <div className="text-center py-10 text-gray-400">
-                <MessageSquare className="w-10 h-10 mx-auto mb-3 opacity-50" />
-                <p className="text-sm">No activity yet</p>
-                <p className="text-xs mt-1">Events and interactions with this contact will appear here.</p>
-              </div>
-            )}
-          </div>
+          {/* Timeline · Messages · Notes · Media */}
+          <ContactProfileTabs contactId={contact.id} />
         </div>
 
         {/* Right Column - Sidebar Info */}

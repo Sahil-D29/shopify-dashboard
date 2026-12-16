@@ -34,13 +34,15 @@ import {
   BellRing,
   ArrowRightLeft,
   UserPlus,
-  Lock
+  Lock,
+  Images
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { getWindowStorage } from '@/lib/window-storage';
 import { toast } from 'sonner';
 import { StoreSwitcher } from '@/components/layout/StoreSwitcher';
 import { ChatNotificationBadge } from '@/components/chat/ChatNotificationBadge';
+import { NotificationBell } from './NotificationBell';
 import { X } from 'lucide-react';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
 
@@ -341,6 +343,23 @@ export function Sidebar({ onClose, isMobile = false }: SidebarProps) {
             <MessageCircle className="h-5 w-5 shrink-0" />
             <span className="flex-1">Live Chat</span>
             <ChatNotificationBadge storeId={null} />
+          </Link>
+          ))}
+
+          {/* Media Library */}
+          {isEnabled('media') && (isLocked('media') ? lockedItem(Images, 'Media Library') : (
+          <Link
+            href="/media"
+            onClick={isMobile ? onClose : undefined}
+            className={cn(
+              "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+              pathname?.startsWith('/media')
+                ? "bg-gray-800 text-white"
+                : "text-gray-400 hover:bg-gray-800 hover:text-white"
+            )}
+          >
+            <Images className="h-5 w-5 shrink-0" />
+            <span className="flex-1">Media Library</span>
           </Link>
           ))}
 
@@ -687,6 +706,7 @@ export function Sidebar({ onClose, isMobile = false }: SidebarProps) {
                 {userEmail}
               </p>
             </div>
+            <NotificationBell />
           </div>
         ) : null}
 

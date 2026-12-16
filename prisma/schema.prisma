@@ -206,6 +206,7 @@ enum MessageStatus {
   DELIVERED
   READ
   FAILED
+  QUEUED // written while the 24h window was closed; sent when the customer next writes
 }
 
 enum CustomFieldType {
@@ -272,6 +273,9 @@ model Store {
   refreshToken          String? // encrypted
   refreshTokenExpiresAt DateTime?
   scope          String
+  // How the store was connected: shopify_app (App Store OAuth install, billed by Shopify),
+  // custom_token (pasted Admin API token), whatsapp (placeholder from WhatsApp signup), manual.
+  installSource  String?
   isActive       Boolean  @default(true)
   installedAt    DateTime @default(now())
   createdAt      DateTime @default(now())
@@ -1867,4 +1871,41 @@ model WhatsAppReceiptDoc {
   createdAt DateTime @default(now())
   @@index([storeId])
   @@map("whatsapp_receipt_docs")
+}
+
+// Files stored in Cloudflare R2 for a store: chat attachments (sent and received) and the media library.
+model MediaAsset {
+  id         String   @id @default(uuid())
+  storeId    String
+  key        String   @unique // R2 object key, always under stores/<storeId>/
+  fileName   String
+  mimeType   String
+  type       String // image | video | audio | document
+  size       Int
+  source     String   @default("library") // library | chat_upload | inbound | voice_note
+  contactId  String?
+  uploadedBy String? // user id (null for files received from customers)
+  createdAt  DateTime @default(now())
+
+  @@index([storeId, createdAt])
+  @@index([storeId, type])
+  @@index([contactId])
+  @@map("media_assets")
+}
+
+// Per-user in-app notifications (e.g. "@Aman mentioned you in a note").
+model UserNotification {
+  id        String    @id @default(uuid())
+  userId    String
+  storeId   String
+  type      String // mention
+  title     String
+  body      String
+  link      String?
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, readAt])
+  @@index([storeId])
+  @@map("user_notifications")
 }

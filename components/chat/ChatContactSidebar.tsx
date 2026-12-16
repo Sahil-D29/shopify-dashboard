@@ -32,6 +32,12 @@ export function ChatContactSidebar({ conversation }: ChatContactSidebarProps) {
         </div>
         <h3 className="mt-3 text-base font-semibold text-gray-900">{displayName}</h3>
         <p className="text-sm text-gray-500">{formatPhoneDisplay(contact.phone)}</p>
+        <a
+          href={`/contacts/${contact.id}`}
+          className="mt-1 inline-flex items-center gap-1 text-xs text-blue-600 hover:underline"
+        >
+          Open full profile <ExternalLink className="h-3 w-3" />
+        </a>
 
         {/* Opt-in status */}
         <span className={`mt-2 rounded-full px-2.5 py-0.5 text-xs font-medium ${

@@ -304,7 +304,7 @@ export async function getGlobalVisibilityDisabledItems(
 
 // Items never hidden by plan gating, so a restricted plan cannot lock a user
 // out of upgrading or managing their store.
-const PLAN_GATING_ALWAYS_ON: SidebarItemKey[] = ['dashboard', 'settings', 'billing', 'sending_issues'];
+const PLAN_GATING_ALWAYS_ON: SidebarItemKey[] = ['dashboard', 'settings', 'billing', 'sending_issues', 'media'];
 
 /**
  * Sidebar items disabled by the store's active plan feature list. Empty list,

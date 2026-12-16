@@ -11,6 +11,8 @@ import { MessageInput } from '@/components/chat/MessageInput';
 import { EmptyState } from '@/components/chat/EmptyState';
 import { AssignmentDropdown } from '@/components/chat/AssignmentDropdown';
 import { TemplatePicker } from '@/components/chat/TemplatePicker';
+import { NewChatDialog } from '@/components/chat/NewChatDialog';
+import { useTenant } from '@/lib/tenant/tenant-context';
 import { useConversation } from '@/lib/hooks/useChat';
 import { useSSE } from '@/lib/hooks/useSSE';
 import { useCurrentStoreId } from '@/lib/tenant/tenant-context';
@@ -31,9 +33,18 @@ function ChatPageInner() {
   // Current store comes from the tenant context (same as every other page).
   const storeId = useCurrentStoreId();
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+
+  // Open a conversation from a link (?c=<id>), e.g. a mention notification or the contact page.
+  useEffect(() => {
+    const c = new URLSearchParams(window.location.search).get('c');
+    if (c) setActiveConversationId(c);
+  }, []);
   const [showSidebar, setShowSidebar] = useState(true);
   const [showAssignment, setShowAssignment] = useState(false);
   const [showTemplatePicker, setShowTemplatePicker] = useState(false);
+  const [templatePrefill, setTemplatePrefill] = useState<string | undefined>();
+  const [showNewChat, setShowNewChat] = useState(false);
+  const { currentStore } = useTenant();
   const qc = useQueryClient();
 
   const { data: convData } = useConversation(activeConversationId);
@@ -75,6 +86,7 @@ function ChatPageInner() {
         storeId={storeId}
         activeConversationId={activeConversationId}
         onSelectConversation={setActiveConversationId}
+        onNewMessage={() => setShowNewChat(true)}
       />
 
       {/* Center: Chat */}
@@ -91,7 +103,11 @@ function ChatPageInner() {
             <MessageInput
               conversationId={activeConversationId}
               storeId={storeId}
-              onTemplatePick={() => setShowTemplatePicker(true)}
+              lastInboundAt={conversation.lastInboundAt ?? null}
+              onTemplatePick={prefill => {
+                setTemplatePrefill(prefill);
+                setShowTemplatePicker(true);
+              }}
             />
           </>
         ) : (
@@ -115,11 +131,27 @@ function ChatPageInner() {
 
       {showTemplatePicker && conversation && (
         <TemplatePicker
-          conversationId={conversation.id}
-          contactId={conversation.contactId}
+          target={{ contactId: conversation.contactId, name: conversation.contact?.firstName || conversation.contact?.name }}
+          prefill={templatePrefill}
+          agentName={session?.user?.name}
+          storeName={currentStore?.name}
           onClose={() => setShowTemplatePicker(false)}
           onSent={() => {
             qc.invalidateQueries({ queryKey: ['messages', conversation.id] });
+            qc.invalidateQueries({ queryKey: ['conversations'] });
+          }}
+        />
+      )}
+
+      {showNewChat && (
+        <NewChatDialog
+          storeId={storeId}
+          agentName={session?.user?.name}
+          storeName={currentStore?.name}
+          onClose={() => setShowNewChat(false)}
+          onStarted={conversationId => {
+            qc.invalidateQueries({ queryKey: ['conversations'] });
+            if (conversationId) setActiveConversationId(conversationId);
           }}
         />
       )}

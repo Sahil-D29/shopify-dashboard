@@ -5,6 +5,7 @@ import { replayDeliveryReceipt } from './delivery-receipts';
  * Used by: chat, campaigns, journeys, auto-replies.
  */
 
+import { fromStoredRef, keyBelongsToStore, getSignedUrl } from '@/lib/storage/r2';
 import { prisma } from '@/lib/prisma';
 import { resolveWhatsAppConfig, META_GRAPH_API_VERSION } from '@/lib/config/whatsapp-config-resolver';
 import { graphUrl } from './graph';
@@ -32,6 +33,8 @@ export interface SendMessageOptions {
   mediaUrl?: string;
   mediaType?: string;
   caption?: string;
+  /** Document file name shown to the customer. */
+  fileName?: string;
   // Who sent it (user ID, null for system/auto)
   sentBy?: string | null;
 }
@@ -61,8 +64,16 @@ export async function sendWhatsAppMessage(opts: SendMessageOptions): Promise<Sen
   }
 
   try {
+    // Files in our storage ("r2:<key>") are sent to Meta as a short-lived signed link.
+    let linkOpts = opts;
+    const storedKey = fromStoredRef(opts.mediaUrl);
+    if (storedKey) {
+      if (!keyBelongsToStore(storedKey, opts.storeId)) return { success: false, error: 'This file does not belong to this store' };
+      linkOpts = { ...opts, mediaUrl: await getSignedUrl(storedKey, 3600) };
+    }
+
     // Build the message payload based on type
-    const payload = buildMessagePayload(opts, formattedPhone);
+    const payload = buildMessagePayload(linkOpts, formattedPhone);
     let renderedTemplate: { text: string; buttons: string[] } | null = null;
     if (opts.type === 'template') {
       const prepared = await prepareTemplateWithDefinition(opts.storeId, {
@@ -135,7 +146,11 @@ export async function sendWhatsAppMessage(opts: SendMessageOptions): Promise<Sen
         whatsappMessageId,
         status: 'SENT',
         sentBy: opts.sentBy || null,
-        ...(renderedTemplate?.buttons.length ? { metadata: { templateButtons: renderedTemplate.buttons } } : {}),
+        ...(renderedTemplate?.buttons.length
+          ? { metadata: { templateButtons: renderedTemplate.buttons } }
+          : opts.fileName
+            ? { metadata: { fileName: opts.fileName } }
+            : {}),
       },
     });
 
@@ -236,6 +251,7 @@ function buildMessagePayload(opts: SendMessageOptions, formattedPhone: string): 
         document: {
           link: opts.mediaUrl,
           caption: opts.caption || undefined,
+          filename: opts.fileName || undefined,
         },
       };
 

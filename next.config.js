@@ -1,5 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // ffmpeg-static resolves its binary path at runtime; keep it out of the bundle.
+  serverExternalPackages: ['ffmpeg-static'],
   turbopack: {
     root: __dirname,
   },

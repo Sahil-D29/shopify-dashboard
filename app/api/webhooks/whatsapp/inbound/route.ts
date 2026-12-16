@@ -1,5 +1,7 @@
 export const dynamic = 'force-dynamic';
-import { NextRequest, NextResponse } from 'next/server';
+import { flushQueuedReplies } from '@/lib/whatsapp/queued-replies';
+import { NextRequest, NextResponse, after } from 'next/server';
+import { storeInboundMedia } from '@/lib/whatsapp/inbound-media';
 import { readJsonFile, writeJsonFile } from '@/lib/utils/json-storage';
 import { prisma } from '@/lib/prisma';
 import { normalizePhone } from '@/lib/whatsapp/normalize-phone';
@@ -28,7 +30,8 @@ interface InboundMessagePayload {
           image?: { id: string; mime_type: string; caption?: string };
           video?: { id: string; mime_type: string; caption?: string };
           document?: { id: string; mime_type: string; filename?: string; caption?: string };
-          audio?: { id: string; mime_type: string };
+          audio?: { id: string; mime_type: string; voice?: boolean };
+          sticker?: { id: string; mime_type: string; animated?: boolean };
         }>;
         contacts?: Array<{
           profile?: { name?: string };
@@ -130,10 +133,17 @@ export async function handleInboundPayload(body: InboundMessagePayload) {
 
               // Determine message type
               const prismaType = mapWhatsAppType(msgType);
-              const content = text?.body || message.image?.caption || message.video?.caption || message.document?.caption || '';
+              const anyMsg = message as Record<string, any>;
+              // Template quick-reply taps arrive as type "button"; interactive replies carry a title.
+              const content = text?.body || message.image?.caption || message.video?.caption || message.document?.caption
+                || anyMsg.button?.text || anyMsg.interactive?.button_reply?.title || anyMsg.interactive?.list_reply?.title || '';
+
+              // Media the customer sent (photo, video, voice note, document, sticker)
+              const mediaKind = (['image', 'video', 'audio', 'document', 'sticker'] as const).find(k => k === msgType);
+              const media = mediaKind ? (message as Record<string, any>)[mediaKind] as { id: string; mime_type?: string; filename?: string; voice?: boolean } | undefined : undefined;
 
               // Create Message record
-              await prisma.message.create({
+              const inboundMessage = await prisma.message.create({
                 data: {
                   conversationId: conversation.id,
                   contactId: contact.id,
@@ -143,8 +153,29 @@ export async function handleInboundPayload(body: InboundMessagePayload) {
                   content,
                   whatsappMessageId: waMessageId,
                   status: 'DELIVERED',
+                  ...(media?.id
+                    ? {
+                        mediaType: media.mime_type ?? null,
+                        metadata: { waMediaId: media.id, ...(media.filename ? { fileName: media.filename } : {}), ...(media.voice ? { voice: true } : {}) },
+                      }
+                    : {}),
                 },
               });
+
+              // Copy the file into our storage after responding to Meta (keeps the webhook fast).
+              if (media?.id && mediaKind) {
+                const ingest = { storeId, messageId: inboundMessage.id, contactId: contact.id, kind: mediaKind, media };
+                after(() =>
+                  storeInboundMedia(ingest).catch(err => console.error('[Inbound] media copy failed:', err)),
+                );
+              }
+
+              // ─── Customer wrote → 24h window is open again: send replies agents queued meanwhile ───
+              try {
+                await flushQueuedReplies(storeId, conversation.id);
+              } catch (queueErr) {
+                console.error('[Inbound] Failed to send queued replies:', queueErr);
+              }
 
               // ─── Refresh campaign 24hr free window on customer reply ────────
               try {
