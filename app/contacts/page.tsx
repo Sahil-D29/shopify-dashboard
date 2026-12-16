@@ -29,7 +29,10 @@ import {
   UserMinus,
   ChevronLeft,
   ChevronRight,
+  Download,
+  Loader2,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import { useTenant } from '@/lib/tenant/tenant-context';
 import { PageActions, PageContainer, PageHeader } from '@/components/layout/PageLayout';
 
@@ -59,6 +62,7 @@ export default function ContactsPage() {
   const [showImportCSV, setShowImportCSV] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [exporting, setExporting] = useState<'all' | 'selected' | null>(null);
 
   const searchTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isMountedRef = useRef(true);
@@ -112,6 +116,47 @@ export default function ContactsPage() {
   useEffect(() => {
     loadContacts();
   }, [loadContacts]);
+
+  // Export as CSV: all contacts matching the current filters, or only the selected ones.
+  const handleExport = async (scope: 'all' | 'selected') => {
+    setExporting(scope);
+    try {
+      const headers: Record<string, string> = {};
+      if (currentStore?.id) headers['x-store-id'] = currentStore.id;
+      let res: Response;
+      if (scope === 'selected') {
+        res = await fetch('/api/contacts/export', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { ...headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ids: Array.from(selectedIds) }),
+        });
+      } else {
+        const params = new URLSearchParams();
+        if (searchQuery) params.set('search', searchQuery);
+        if (sourceFilter !== 'ALL') params.set('source', sourceFilter);
+        if (optInFilter !== 'ALL') params.set('optInStatus', optInFilter);
+        res = await fetch(`/api/contacts/export?${params.toString()}`, { credentials: 'include', headers });
+      }
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || 'Export failed');
+      }
+      const blob = await res.blob();
+      const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '')?.[1] || 'contacts.csv';
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = name;
+      link.click();
+      URL.revokeObjectURL(url);
+      toast.success(scope === 'selected' ? `Exported ${selectedIds.size} contact(s)` : 'Contacts exported');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Export failed');
+    } finally {
+      setExporting(null);
+    }
+  };
 
   // Debounced search
   const handleSearchChange = (value: string) => {
@@ -276,6 +321,16 @@ export default function ContactsPage() {
               {syncing ? 'Syncing...' : 'Sync Shopify'}
             </Button>
             <Button
+              onClick={() => handleExport('all')}
+              variant="outline"
+              disabled={exporting !== null}
+              className="w-full whitespace-nowrap min-[475px]:w-auto"
+              title={sourceFilter !== 'ALL' || optInFilter !== 'ALL' || searchQuery ? 'Exports every contact matching the current filters' : 'Exports every contact'}
+            >
+              {exporting === 'all' ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Download className="w-4 h-4 mr-2" />}
+              Export All
+            </Button>
+            <Button
               onClick={() => setShowImportCSV(true)}
               variant="outline"
               className="w-full whitespace-nowrap min-[475px]:w-auto"
@@ -392,6 +447,10 @@ export default function ContactsPage() {
             {selectedIds.size} contact{selectedIds.size > 1 ? 's' : ''} selected
           </span>
           <div className="flex flex-wrap gap-2">
+            <Button variant="outline" size="sm" onClick={() => handleExport('selected')} disabled={exporting !== null}>
+              {exporting === 'selected' ? <Loader2 className="w-4 h-4 mr-1 animate-spin" /> : <Download className="w-4 h-4 mr-1" />}
+              Export
+            </Button>
             <Button variant="outline" size="sm" onClick={handleBulkTag}>
               <Tag className="w-4 h-4 mr-1" />
               Tag

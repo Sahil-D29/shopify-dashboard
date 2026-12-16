@@ -103,7 +103,7 @@ export function EnhancedDeliverySettings({
                   />
                   <span className="text-sm">Fixed timezone</span>
                   {timezoneMode === 'fixed' && (
-                    <Select defaultValue={sendWindow.timezone || 'UTC'}>
+                    <Select defaultValue={sendWindow.timezone || 'Asia/Kolkata'}>
                       <SelectTrigger className="ml-2 w-48">
                         <SelectValue />
                       </SelectTrigger>

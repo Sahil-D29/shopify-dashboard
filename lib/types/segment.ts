@@ -126,7 +126,9 @@ export type ConditionField =
   | 'email_clicked'
   | 'accepts_marketing'
   // Custom Events
-  | `custom_event:${string}`;
+  | `custom_event:${string}`
+  // Contact custom field (from CSV import / custom fields): `contact_field:custom_birthday`
+  | `contact_field:${string}`;
 
 export type ConditionOperator =
   | 'equals'

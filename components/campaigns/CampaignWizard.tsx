@@ -1,5 +1,6 @@
 'use client';
 
+import { toISTDateTimeLocal, toISTDateInput, parseISTDateTimeLocal } from '@/lib/utils/ist';
 import TemplateRuntimeFields from '@/components/templates/TemplateRuntimeFields';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -999,7 +1000,7 @@ function StepSchedule({ campaignData, setCampaignData }: { campaignData: Campaig
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <Label htmlFor="scheduledAt" className="mb-2 block font-semibold">Scheduled Date &amp; Time</Label>
-              <Input id="scheduledAt" type="datetime-local" value={campaignData.scheduledAt ? new Date(campaignData.scheduledAt).toISOString().slice(0, 16) : ''} onChange={e => setCampaignData(p => ({ ...p, scheduledAt: e.target.value ? Date.parse(e.target.value) : undefined }))} />
+              <Input id="scheduledAt" type="datetime-local" value={toISTDateTimeLocal(campaignData.scheduledAt)} onChange={e => setCampaignData(p => ({ ...p, scheduledAt: parseISTDateTimeLocal(e.target.value) }))} />
             </div>
             <div>
               <Label htmlFor="timezone" className="mb-2 block font-semibold">Timezone</Label>
@@ -1064,7 +1065,7 @@ function StepSchedule({ campaignData, setCampaignData }: { campaignData: Campaig
               </div>
               <div>
                 <Label className="mb-1 block text-sm font-medium">End Date (Optional)</Label>
-                <Input type="date" value={campaignData.recurringConfig?.endDate ? new Date(campaignData.recurringConfig.endDate).toISOString().slice(0, 10) : ''} onChange={e => setCampaignData(p => ({ ...p, recurringConfig: { ...p.recurringConfig!, endDate: e.target.value ? Date.parse(e.target.value) : undefined } }))} className="border-indigo-300 text-sm" />
+                <Input type="date" value={toISTDateInput(campaignData.recurringConfig?.endDate)} onChange={e => setCampaignData(p => ({ ...p, recurringConfig: { ...p.recurringConfig!, endDate: parseISTDateTimeLocal(e.target.value) } }))} className="border-indigo-300 text-sm" />
               </div>
             </div>
           </div>

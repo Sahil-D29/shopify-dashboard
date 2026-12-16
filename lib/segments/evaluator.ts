@@ -195,6 +195,16 @@ function getFieldValue(customer: ShopifyCustomer, field: string, enrichment?: Cu
     return Array.isArray(records) && records.length > 0;
   }
 
+  // ─── Contact custom fields (dynamic: `contact_field:<key>`) ───
+  if (field.startsWith('contact_field:')) {
+    const raw = (enrichment?.contact?.customFields || {})[field.slice('contact_field:'.length)];
+    if (raw === undefined || raw === null || raw === '') return undefined;
+    const text = String(raw).trim();
+    if (/^-?\d+(\.\d+)?$/.test(text)) return Number(text);
+    if (/^\d{4}-\d{1,2}-\d{1,2}/.test(text) && Number.isFinite(Date.parse(text))) return Date.parse(text);
+    return text;
+  }
+
   switch (field) {
     // ─── Customer Attributes ───
     case 'customer_name':
@@ -1202,6 +1212,6 @@ export function needsContactEnrichment(groups: SegmentGroup[]): boolean {
     'contact_has_shopify_link', 'contact_tags', 'contact_has_phone',
   ]);
   return (groups || []).some(g =>
-    (g.conditions || []).some(c => fields.has(c.field))
+    (g.conditions || []).some(c => fields.has(c.field) || (typeof c.field === 'string' && c.field.startsWith('contact_field:')))
   );
 }

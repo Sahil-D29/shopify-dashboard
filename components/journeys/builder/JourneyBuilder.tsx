@@ -500,7 +500,7 @@ const defaultJourneyConfig: JourneyConfig = {
     cooldownDays: 0,
   },
   maxEnrollments: null,
-  timezone: 'UTC',
+  timezone: 'Asia/Kolkata',
 };
 
 const defaultJourneyStats: JourneyStats = {
@@ -664,7 +664,7 @@ const DEFAULT_ENTRY_FREQUENCY: EntryFrequencySettings = {
 const DEFAULT_ENTRY_WINDOW: EntryWindowSettings = {
   startsAt: null,
   endsAt: null,
-  timezone: 'UTC',
+  timezone: 'Asia/Kolkata',
 };
 
 function deepClone<T>(value: T): T {
@@ -750,7 +750,7 @@ function normaliseTriggerConfiguration(config: JourneyTriggerConfiguration): Jou
         cloned.timeBased = {
           type: 'specific_datetime',
           startsAt: time.startsAt ?? '',
-          timezone: time.timezone || 'UTC',
+          timezone: time.timezone || 'Asia/Kolkata',
         };
       } else if (time.type === 'recurring_schedule') {
         cloned.timeBased = {
@@ -759,7 +759,7 @@ function normaliseTriggerConfiguration(config: JourneyTriggerConfiguration): Jou
           daysOfWeek: Array.isArray(time.daysOfWeek) && time.daysOfWeek.length ? time.daysOfWeek : ['monday'],
           dayOfMonth: time.dayOfMonth ?? null,
           timeOfDay: time.timeOfDay ?? '09:00',
-          timezone: time.timezone || 'UTC',
+          timezone: time.timezone || 'Asia/Kolkata',
         };
       } else {
         cloned.timeBased = {
@@ -874,13 +874,13 @@ function ensureTriggerConfiguration(meta: JsonMap, node?: JourneyNode): JourneyT
           resolved = {
             type: 'specific_datetime',
             startsAt: String(meta.scheduledAt ?? ''),
-            timezone: (meta.timezone as string) || 'UTC',
+            timezone: (meta.timezone as string) || 'Asia/Kolkata',
           };
         } else {
           resolved = {
             type: 'specific_datetime',
             startsAt: '',
-            timezone: 'UTC',
+            timezone: 'Asia/Kolkata',
           };
         }
       }

@@ -9,6 +9,10 @@ import {
   useCallback,
   type ReactNode,
 } from 'react';
+import { installISTDefaults } from '@/lib/utils/ist';
+
+// Every date/time in the app is shown in IST, whatever the browser's own time zone is.
+installISTDefaults();
 
 export interface AppSettingsValue {
   appName: string;

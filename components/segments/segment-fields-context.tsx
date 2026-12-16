@@ -44,6 +44,20 @@ const SUBFILTER_TYPE = (t?: string): SubFilterPropertyType =>
 export function SegmentFieldsProvider({ children }: { children: React.ReactNode }) {
   const { currentStore } = useTenant();
   const [customEvents, setCustomEvents] = useState<CustomEventDef[]>([]);
+  const [contactFields, setContactFields] = useState<Array<{ fieldName: string; fieldLabel: string; fieldType: string }>>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const headers: Record<string, string> = {};
+    if (currentStore?.id) headers['x-store-id'] = currentStore.id;
+    fetch('/api/contacts/custom-fields', { headers })
+      .then(res => (res.ok ? res.json() : { fields: [] }))
+      .then((data: { fields?: Array<{ fieldName: string; fieldLabel: string; fieldType: string }> }) => {
+        if (!cancelled) setContactFields(data.fields || []);
+      })
+      .catch(() => { /* custom fields are optional */ });
+    return () => { cancelled = true; };
+  }, [currentStore?.id]);
 
   useEffect(() => {
     let cancelled = false;
@@ -68,7 +82,13 @@ export function SegmentFieldsProvider({ children }: { children: React.ReactNode 
 
   const value = useMemo<SegmentFieldsContextValue>(() => {
     const customFields = getCustomEventSegmentFields(customEvents);
-    const options = [...SEGMENT_FIELD_OPTIONS, ...customFields];
+    const contactFieldOptions: SegmentFieldOption[] = contactFields.map(f => ({
+      value: `contact_field:${f.fieldName}`,
+      label: f.fieldLabel || f.fieldName,
+      type: f.fieldType === 'NUMBER' ? 'number' : f.fieldType === 'DATE' ? 'date' : f.fieldType === 'BOOLEAN' ? 'boolean' : 'text',
+      group: 'Contact Custom Fields',
+    }));
+    const options = [...SEGMENT_FIELD_OPTIONS, ...customFields, ...contactFieldOptions];
 
     // Per-custom-event sub-filter properties, derived from the definition's properties
     const customSubFilters: Record<string, SubFilterProperty[]> = {};
@@ -92,7 +112,7 @@ export function SegmentFieldsProvider({ children }: { children: React.ReactNode 
       getOption: (v: string) => byValue.get(v),
       getCustomSubFilters: (v: string) => customSubFilters[v] ?? null,
     };
-  }, [customEvents]);
+  }, [customEvents, contactFields]);
 
   return <SegmentFieldsContext.Provider value={value}>{children}</SegmentFieldsContext.Provider>;
 }

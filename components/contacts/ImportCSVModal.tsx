@@ -11,7 +11,9 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Upload, FileText, CheckCircle2, AlertCircle, Loader2, ArrowRight, ArrowLeft } from 'lucide-react';
+import { Upload, FileText, CheckCircle2, AlertCircle, Loader2, ArrowRight, ArrowLeft, Download } from 'lucide-react';
+import { useTenant } from '@/lib/tenant/tenant-context';
+import { CONTACT_CSV_FIELDS, CONTACT_CSV_TEMPLATE, customFieldKey, guessContactCsvField, parseCsv, toCsv } from '@/lib/contacts/csv';
 
 interface ImportCSVModalProps {
   open: boolean;
@@ -21,21 +23,25 @@ interface ImportCSVModalProps {
 
 type Step = 'upload' | 'mapping' | 'importing' | 'results';
 
-const CONTACT_FIELDS = [
-  { value: '', label: '-- Skip --' },
-  { value: 'phone', label: 'Phone' },
-  { value: 'firstName', label: 'First Name' },
-  { value: 'lastName', label: 'Last Name' },
-  { value: 'name', label: 'Full Name' },
-  { value: 'email', label: 'Email' },
-  { value: 'tags', label: 'Tags' },
-];
+const CONTACT_FIELDS = CONTACT_CSV_FIELDS;
+
+function downloadSampleCsv() {
+  const csv = toCsv([CONTACT_CSV_TEMPLATE.headers, CONTACT_CSV_TEMPLATE.example]);
+  const url = URL.createObjectURL(new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'dorza-contacts-sample.csv';
+  link.click();
+  URL.revokeObjectURL(url);
+}
 
 interface ImportResults {
   total: number;
   created: number;
   updated: number;
   skipped: number;
+  optedIn?: number;
+  customFields?: string[];
   errors: string[];
 }
 
@@ -48,6 +54,8 @@ export default function ImportCSVModal({ open, onOpenChange, onImportComplete }:
   const [columnMapping, setColumnMapping] = useState<Record<number, string>>({});
   const [results, setResults] = useState<ImportResults | null>(null);
   const [error, setError] = useState('');
+  const [dragging, setDragging] = useState(false);
+  const { currentStore } = useTenant();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const reset = () => {
@@ -68,74 +76,34 @@ export default function ImportCSVModal({ open, onOpenChange, onImportComplete }:
     onOpenChange(open);
   };
 
-  const parseCSV = (text: string): string[][] => {
-    const lines = text.split('\n').filter(line => line.trim());
-    return lines.map(line => {
-      const row: string[] = [];
-      let current = '';
-      let inQuotes = false;
-      for (let i = 0; i < line.length; i++) {
-        const char = line[i];
-        if (char === '"') {
-          inQuotes = !inQuotes;
-        } else if (char === ',' && !inQuotes) {
-          row.push(current.trim());
-          current = '';
-        } else {
-          current += char;
-        }
-      }
-      row.push(current.trim());
-      return row;
-    });
-  };
-
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const loadFile = (file: File | undefined) => {
     setError('');
-    const file = e.target.files?.[0];
     if (!file) return;
-
-    if (!file.name.endsWith('.csv')) {
+    if (!file.name.toLowerCase().endsWith('.csv')) {
       setError('Please upload a CSV file');
       return;
     }
-
     setFileName(file.name);
-
     const reader = new FileReader();
-    reader.onload = (event) => {
+    reader.onload = event => {
       try {
-        const text = event.target?.result as string;
-        const rows = parseCSV(text);
+        const rows = parseCsv(String(event.target?.result ?? ''));
         if (rows.length < 2) {
           setError('CSV file must have at least a header row and one data row');
           return;
         }
-
         const headers = rows[0];
         const dataRows = rows.slice(1);
-
         setCsvHeaders(headers);
-        setCsvRows(dataRows.slice(0, 3)); // Preview first 3 rows
+        setCsvRows(dataRows.slice(0, 3));
         setAllRows(dataRows);
-
-        // Auto-map columns based on header names
+        // Known columns map to contact fields; any other column becomes a custom field.
         const autoMapping: Record<number, string> = {};
+        const taken = new Set<string>();
         headers.forEach((header, index) => {
-          const lower = header.toLowerCase().trim();
-          if (lower.includes('phone') || lower.includes('mobile') || lower.includes('tel')) {
-            autoMapping[index] = 'phone';
-          } else if (lower === 'email' || lower.includes('e-mail')) {
-            autoMapping[index] = 'email';
-          } else if (lower === 'first name' || lower === 'firstname' || lower === 'first_name') {
-            autoMapping[index] = 'firstName';
-          } else if (lower === 'last name' || lower === 'lastname' || lower === 'last_name') {
-            autoMapping[index] = 'lastName';
-          } else if (lower === 'name' || lower === 'full name' || lower === 'fullname') {
-            autoMapping[index] = 'name';
-          } else if (lower === 'tags' || lower === 'tag') {
-            autoMapping[index] = 'tags';
-          }
+          const guess = guessContactCsvField(header);
+          if (guess && guess !== 'custom' && taken.has(guess)) return;
+          if (guess) { autoMapping[index] = guess; taken.add(guess); }
         });
         setColumnMapping(autoMapping);
         setStep('mapping');
@@ -143,10 +111,13 @@ export default function ImportCSVModal({ open, onOpenChange, onImportComplete }:
         setError('Failed to parse CSV file. Please check the file format.');
       }
     };
-    reader.onerror = () => {
-      setError('Failed to read file');
-    };
+    reader.onerror = () => setError('Failed to read file');
     reader.readAsText(file);
+  };
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    loadFile(e.target.files?.[0]);
+    e.target.value = '';
   };
 
   const handleImport = async () => {
@@ -163,7 +134,7 @@ export default function ImportCSVModal({ open, onOpenChange, onImportComplete }:
     try {
       const res = await fetch('/api/contacts/import', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(currentStore?.id ? { 'x-store-id': currentStore.id } : {}) },
         body: JSON.stringify({
           headers: csvHeaders,
           rows: allRows,
@@ -232,8 +203,11 @@ export default function ImportCSVModal({ open, onOpenChange, onImportComplete }:
         {step === 'upload' && (
           <div className="space-y-4">
             <div
-              className="border-2 border-dashed border-gray-300 rounded-xl p-10 text-center hover:border-blue-400 transition-colors cursor-pointer"
+              className={`border-2 border-dashed rounded-xl p-10 text-center transition-colors cursor-pointer ${dragging ? 'border-blue-500 bg-blue-50' : 'border-gray-300 hover:border-blue-400'}`}
               onClick={() => fileInputRef.current?.click()}
+              onDragOver={e => { e.preventDefault(); setDragging(true); }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={e => { e.preventDefault(); setDragging(false); loadFile(e.dataTransfer.files?.[0]); }}
             >
               <Upload className="w-10 h-10 text-gray-400 mx-auto mb-3" />
               <p className="text-sm font-medium text-gray-700">
@@ -246,6 +220,23 @@ export default function ImportCSVModal({ open, onOpenChange, onImportComplete }:
                   {fileName}
                 </div>
               )}
+            </div>
+            <div className="rounded-lg border bg-gray-50 p-3 text-xs text-gray-600 space-y-1.5">
+              <div className="flex items-center justify-between gap-3">
+                <span className="font-medium text-gray-800">Not sure about the format?</span>
+                <Button type="button" variant="outline" size="sm" onClick={downloadSampleCsv}>
+                  <Download className="w-3.5 h-3.5 mr-1" />
+                  Download sample CSV
+                </Button>
+              </div>
+              <p>
+                <b>phone</b> is required (10-digit Indian numbers get +91 added). Optional: email, first_name,
+                last_name, tags (separate with ;) and whatsapp_opt_in (yes/no).
+              </p>
+              <p>
+                Any other column, like <b>birthday</b> or <b>city</b>, is saved as a custom field named
+                {' '}<code>custom_birthday</code>, <code>custom_city</code>, which you can filter on in Segments.
+              </p>
             </div>
             <input
               ref={fileInputRef}
@@ -272,6 +263,9 @@ export default function ImportCSVModal({ open, onOpenChange, onImportComplete }:
                       <th key={colIndex} className="px-3 py-2 text-left">
                         <div className="space-y-1.5">
                           <span className="text-xs text-gray-500 font-normal">{header}</span>
+                          {columnMapping[colIndex] === 'custom' && (
+                            <span className="block text-[10px] text-blue-600 font-mono">{customFieldKey(header)}</span>
+                          )}
                           <select
                             value={columnMapping[colIndex] || ''}
                             onChange={e => {
@@ -340,6 +334,12 @@ export default function ImportCSVModal({ open, onOpenChange, onImportComplete }:
               <CheckCircle2 className="w-5 h-5 text-green-600" />
               <span className="text-sm font-medium text-green-700">Import completed successfully!</span>
             </div>
+            {(results.optedIn || results.customFields?.length) ? (
+              <p className="text-xs text-gray-600">
+                {results.optedIn ? <>{results.optedIn} contact(s) marked WhatsApp opted in. </> : null}
+                {results.customFields?.length ? <>Custom fields saved: {results.customFields.map(f => <code key={f} className="mx-0.5">{f}</code>)}</> : null}
+              </p>
+            ) : null}
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div className="bg-gray-50 rounded-lg p-3 text-center">
