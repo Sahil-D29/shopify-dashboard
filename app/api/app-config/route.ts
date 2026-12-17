@@ -9,6 +9,7 @@ import {
   getStoreFeatureFlags,
   getEffectiveDisabledItems,
   getLockedItems,
+  getGlobalVisibilityDisabledItems,
 } from '@/lib/app-config';
 
 /**
@@ -48,7 +49,14 @@ export async function GET(request: NextRequest) {
           ]);
           return { storeId, disabledItems: effectiveDisabled, lockedItems, notes: base.notes };
         })()
-      : { storeId: null, disabledItems: [] as string[], lockedItems: [] as string[], notes: '' };
+      : {
+          // No store yet (e.g. a brand-new signup): the global Sidebar visibility rules still
+          // apply, so items hidden for everyone (or only for selected stores/users) stay hidden.
+          storeId: null,
+          disabledItems: await getGlobalVisibilityDisabledItems(null, userId).catch(() => [] as string[]),
+          lockedItems: [] as string[],
+          notes: '',
+        };
 
     return NextResponse.json({
       success: true,
