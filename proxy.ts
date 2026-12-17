@@ -18,6 +18,9 @@ function getSessionCookieName(request: NextRequest): string {
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
+  // Legal pages must be readable without signing in (Meta and Shopify reviewers check them).
+  if (["/privacy-policy", "/terms", "/data-deletion"].includes(pathname)) return NextResponse.next();
+
   const isAuthPage = pathname.startsWith("/auth");
   const isAdminLogin = pathname === "/admin/login";
   const isAdminRoute = pathname.startsWith("/admin");

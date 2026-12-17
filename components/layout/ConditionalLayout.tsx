@@ -12,6 +12,7 @@ export function ConditionalLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const { settings: appSettings, featureFlags } = useAppConfig();
   const isAuthPage = pathname?.startsWith('/auth');
+  const isLegalPage = ['/privacy-policy', '/terms', '/data-deletion'].includes(pathname ?? '');
   const isChatPage = pathname?.startsWith('/chat');
   const isSettingsPage = pathname?.startsWith('/settings');
   const isBuilderPage = /^\/(journeys|flows)\/[^/]+\/builder/.test(pathname ?? '');
@@ -54,7 +55,7 @@ export function ConditionalLayout({ children }: { children: React.ReactNode }) {
     };
   }, [sidebarOpen]);
 
-  if (isAuthPage || isBuilderPage) {
+  if (isAuthPage || isBuilderPage || isLegalPage) {
     return <>{children}</>;
   }
 
