@@ -5,6 +5,7 @@ import { storeInboundMedia } from '@/lib/whatsapp/inbound-media';
 import { readJsonFile, writeJsonFile } from '@/lib/utils/json-storage';
 import { prisma } from '@/lib/prisma';
 import { normalizePhone } from '@/lib/whatsapp/normalize-phone';
+import { recordFlowReply } from '@/lib/whatsapp/flow-handler';
 import { sendWhatsAppMessage } from '@/lib/whatsapp/send-message';
 import { matchAndExecuteJourneys } from '@/lib/journey-engine/trigger-matcher';
 import type { JourneyDefinition } from '@/lib/types/journey';
@@ -135,8 +136,23 @@ export async function handleInboundPayload(body: InboundMessagePayload) {
               const prismaType = mapWhatsAppType(msgType);
               const anyMsg = message as Record<string, any>;
               // Template quick-reply taps arrive as type "button"; interactive replies carry a title.
+              // A submitted WhatsApp Flow arrives as interactive.nfm_reply: save the answers.
+              let flowSummary: string | null = null;
+              if (anyMsg.interactive?.type === 'nfm_reply') {
+                try {
+                  flowSummary = await recordFlowReply({
+                    storeId,
+                    phone: normalizedPhone,
+                    contactId: contact.id,
+                    responseJson: anyMsg.interactive?.nfm_reply?.response_json,
+                  });
+                } catch (flowErr) {
+                  console.error('[Inbound] Failed to record flow reply:', flowErr);
+                }
+              }
               const content = text?.body || message.image?.caption || message.video?.caption || message.document?.caption
-                || anyMsg.button?.text || anyMsg.interactive?.button_reply?.title || anyMsg.interactive?.list_reply?.title || '';
+                || anyMsg.button?.text || anyMsg.interactive?.button_reply?.title || anyMsg.interactive?.list_reply?.title
+                || flowSummary || anyMsg.interactive?.nfm_reply?.body || '';
 
               // Media the customer sent (photo, video, voice note, document, sticker)
               const mediaKind = (['image', 'video', 'audio', 'document', 'sticker'] as const).find(k => k === msgType);

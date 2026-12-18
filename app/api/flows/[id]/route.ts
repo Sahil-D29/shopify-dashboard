@@ -50,12 +50,23 @@ export async function PUT(
     if (!existing) {
       return NextResponse.json({ error: 'Flow not found' }, { status: 404 });
     }
+    // A published WhatsApp flow can't be changed on Meta; editing it makes it a draft
+    // again, and the next Publish creates an updated copy on WhatsApp.
+    const stable = (value: unknown): string =>
+      JSON.stringify(value, (_key, v) =>
+        v && typeof v === 'object' && !Array.isArray(v)
+          ? Object.fromEntries(Object.keys(v).sort().map(k => [k, (v as Record<string, unknown>)[k]]))
+          : v,
+      );
+    const definitionChanged =
+      definition !== undefined && stable(definition) !== stable(existing.definition);
     const flow = await prisma.whatsAppFlow.update({
       where: { id },
       data: {
         ...(name !== undefined && { name }),
         ...(definition !== undefined && { definition }),
         ...(categories !== undefined && { categories }),
+        ...(definitionChanged && existing.status === 'PUBLISHED' && { status: 'DRAFT' as const }),
       },
     });
     return NextResponse.json({ success: true, flow });

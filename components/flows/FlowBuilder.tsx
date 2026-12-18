@@ -5,7 +5,17 @@ import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
-import { ArrowLeft, Save, Send, Loader2 } from 'lucide-react';
+import { ArrowLeft, Save, Send, Loader2, Smartphone } from 'lucide-react';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { toast } from 'sonner';
 import { FlowScreenList } from './FlowScreenList';
 import { FlowScreenEditor } from './FlowScreenEditor';
@@ -56,6 +66,11 @@ export function FlowBuilder({ flowId }: FlowBuilderProps) {
   const [publishing, setPublishing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [flowName, setFlowName] = useState('');
+  const [testOpen, setTestOpen] = useState(false);
+  const [testPhone, setTestPhone] = useState('');
+  const [testBody, setTestBody] = useState('Tap below to open the form.');
+  const [testCta, setTestCta] = useState('Open form');
+  const [testSending, setTestSending] = useState(false);
   const saveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   // Fetch flow on mount
@@ -135,9 +150,10 @@ export function FlowBuilder({ flowId }: FlowBuilderProps) {
       const data = await res.json();
       if (data.success) {
         setFlow(data.flow);
-        toast.success('Flow published successfully');
-      } else if (data.validationErrors) {
-        data.validationErrors.forEach((err: string) => toast.error(err));
+        toast.success('Flow published on WhatsApp');
+      } else if (Array.isArray(data.errors) && data.errors.length) {
+        toast.error(data.error || 'Flow could not be published');
+        data.errors.forEach((err: string) => toast.error(err));
       } else {
         toast.error(data.error || 'Failed to publish flow');
       }
@@ -145,6 +161,32 @@ export function FlowBuilder({ flowId }: FlowBuilderProps) {
       toast.error('Error publishing flow');
     } finally {
       setPublishing(false);
+    }
+  };
+
+  const handleSendTest = async () => {
+    setTestSending(true);
+    try {
+      // Send what's on screen, not the last autosave.
+      if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
+      await saveFlow(definition, flowName);
+      const res = await fetch(`/api/flows/${flowId}/send-test`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: testPhone, bodyText: testBody, ctaText: testCta, headerText: flowName }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (data.success) {
+        toast.success(`Test sent to +${data.to}. Check WhatsApp.`);
+        setTestOpen(false);
+      } else {
+        toast.error(data.error || 'Failed to send test');
+        (Array.isArray(data.errors) ? data.errors : []).forEach((err: string) => toast.error(err));
+      }
+    } catch {
+      toast.error('Error sending test');
+    } finally {
+      setTestSending(false);
     }
   };
 
@@ -272,6 +314,10 @@ export function FlowBuilder({ flowId }: FlowBuilderProps) {
             <Save className="h-4 w-4" />
             Save
           </Button>
+          <Button variant="outline" size="sm" onClick={() => setTestOpen(true)}>
+            <Smartphone className="h-4 w-4" />
+            Send test
+          </Button>
           <Button
             size="sm"
             onClick={handlePublish}
@@ -287,6 +333,46 @@ export function FlowBuilder({ flowId }: FlowBuilderProps) {
           </Button>
         </div>
       </div>
+
+      <Dialog open={testOpen} onOpenChange={setTestOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Send a test on WhatsApp</DialogTitle>
+            <DialogDescription>
+              Sends this flow from your store&apos;s WhatsApp number. WhatsApp only delivers it if this
+              number messaged your business number in the last 24 hours.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <Label htmlFor="flow-test-phone">Phone number</Label>
+              <Input
+                id="flow-test-phone"
+                value={testPhone}
+                onChange={(e) => setTestPhone(e.target.value)}
+                placeholder="e.g. 9876543210 or +919876543210"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="flow-test-body">Message</Label>
+              <Textarea id="flow-test-body" value={testBody} onChange={(e) => setTestBody(e.target.value)} rows={2} />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="flow-test-cta">Button text (max 20)</Label>
+              <Input id="flow-test-cta" value={testCta} maxLength={20} onChange={(e) => setTestCta(e.target.value)} />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setTestOpen(false)} disabled={testSending}>
+              Cancel
+            </Button>
+            <Button onClick={handleSendTest} disabled={testSending || !testPhone.trim()} className="bg-indigo-600 hover:bg-indigo-700">
+              {testSending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+              Send test
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* 3-panel layout */}
       <div className="flex flex-1 overflow-hidden">
