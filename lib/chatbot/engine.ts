@@ -186,39 +186,53 @@ export async function handleChatbotInbound(
     return true;
   }
 
-  // 2. Reply to the question the contact is on.
+  // 2. Replies to a running (or finished) chat with this contact.
   const session = await prisma.chatbotSession.findUnique({
     where: { storeId_contactId: { storeId: base.storeId, contactId: base.contactId } },
   });
-  if (!session || session.status !== 'ACTIVE' || !session.currentStepId) return false;
+  // No chat yet, or an agent took over from Live Chat: leave it to the agent / auto-replies.
+  if (!session || session.status === 'PAUSED') return false;
+  const bot = bots.find(b => b.id === session.chatbotId);
+  if (!bot) return false;
+
+  const finish = async () => {
+    await prisma.chatbotSession.update({
+      where: { id: session.id },
+      data: { status: 'ENDED', currentStepId: null, lastInteractionAt: new Date() },
+    });
+    await prisma.chatbot.update({ where: { id: bot.id }, data: { totalCompleted: { increment: 1 } } });
+  };
+  const follow = async (option: ChatbotOption) => {
+    if (option.next) await runFrom(base, bot, session.id, option.next);
+    else await finish();
+  };
+
+  // A tapped button / list row from any message of this chatbot, even an older one or
+  // after the chat ended: the tap says exactly what the customer wants.
+  if (replyId?.startsWith(REPLY_ID_PREFIX)) {
+    const tappedStep = stepsOf(bot).find(s => s.id === replyId.split(':')[1] && s.type !== 'message');
+    const tapped = tappedStep ? pickOption(tappedStep, '', replyId) : null;
+    if (tapped) {
+      await follow(tapped);
+      return true;
+    }
+  }
+
+  // Typed replies only count while the chat is waiting for an answer.
+  if (session.status !== 'ACTIVE' || !session.currentStepId) return false;
   if (Date.now() - session.lastInteractionAt.getTime() > SESSION_TTL_MS) {
     await prisma.chatbotSession.update({ where: { id: session.id }, data: { status: 'ENDED' } });
     return false;
   }
-
-  const bot = bots.find(b => b.id === session.chatbotId);
-  const step = bot ? stepsOf(bot).find(s => s.id === session.currentStepId) : undefined;
-  if (!bot || !step || step.type === 'message') {
+  const step = stepsOf(bot).find(s => s.id === session.currentStepId);
+  if (!step || step.type === 'message') {
     await prisma.chatbotSession.update({ where: { id: session.id }, data: { status: 'ENDED' } });
     return false;
   }
 
-  // A tap on a button from an earlier message of this chatbot still counts.
-  let option = pickOption(step, text, replyId);
-  if (!option && replyId?.startsWith(REPLY_ID_PREFIX)) {
-    const earlier = stepsOf(bot).find(s => s.id === replyId.split(':')[1] && s.type !== 'message');
-    if (earlier) option = pickOption(earlier, '', replyId);
-  }
+  const option = pickOption(step, text, replyId);
   if (option) {
-    if (option.next) {
-      await runFrom(base, bot, session.id, option.next);
-    } else {
-      await prisma.chatbotSession.update({
-        where: { id: session.id },
-        data: { status: 'ENDED', currentStepId: null, lastInteractionAt: new Date() },
-      });
-      await prisma.chatbot.update({ where: { id: bot.id }, data: { totalCompleted: { increment: 1 } } });
-    }
+    await follow(option);
     return true;
   }
 
