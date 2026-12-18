@@ -61,7 +61,9 @@ const StepNodeView = memo(function StepNodeView({ data, selected }: NodeProps<St
   const Icon = TYPE_ICON[step.type] ?? Bot;
   return (
     <div
-      className={`w-64 rounded-xl border-2 bg-white shadow-sm transition-colors ${
+      // Fixed width inline: a global `.react-flow__node > div { width: 100% }` rule overrides w-64.
+      style={{ width: 256 }}
+      className={`rounded-xl border-2 bg-white shadow-sm transition-colors ${
         selected ? 'border-indigo-500' : isStart ? 'border-indigo-300' : 'border-gray-200'
       }`}
     >
