@@ -101,10 +101,8 @@ export async function proxy(request: NextRequest) {
     return res;
   }
 
-  const productionHiddenRoutes = ['/orders', '/abandoned-carts', '/email'];
-  if (productionHiddenRoutes.some(prefix => pathname === prefix || pathname.startsWith(`${prefix}/`))) {
-    return NextResponse.redirect(new URL('/', request.url));
-  }
+  // Hidden routes (orders, abandoned carts, email, ...) are enforced per store/user
+  // by ConditionalLayout from Super Admin Sidebar visibility rules, not hardcoded here.
 
   // Authenticated: root (/) renders the dashboard directly — no redirect needed.
   // /dashboard redirects to / in app/dashboard/page.tsx.
