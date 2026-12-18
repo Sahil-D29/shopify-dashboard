@@ -475,3 +475,9 @@ select:focus {
   width: 100%;
   overflow: visible;
 }
+
+/* Tailwind preflight gives every svg max-width:100%; React Flow's edge layer sits in a
+   0px-wide box, so that shrinks it to 0 and Chrome paints no connection lines. */
+.react-flow .react-flow__edges svg {
+  max-width: none;
+}
