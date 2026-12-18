@@ -13,7 +13,7 @@ export function ConditionalLayout({ children }: { children: React.ReactNode }) {
   const { settings: appSettings, featureFlags } = useAppConfig();
   const isAuthPage = pathname?.startsWith('/auth');
   const isLegalPage = ['/privacy-policy', '/terms', '/data-deletion'].includes(pathname ?? '');
-  const isChatPage = pathname?.startsWith('/chat');
+  const isChatPage = pathname === '/chat' || pathname?.startsWith('/chat/'); // not /chatbot
   const isSettingsPage = pathname?.startsWith('/settings');
   const isBuilderPage = /^\/(journeys|flows)\/[^/]+\/builder/.test(pathname ?? '');
   const [sidebarOpen, setSidebarOpen] = useState(false);

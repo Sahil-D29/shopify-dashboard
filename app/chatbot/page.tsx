@@ -374,7 +374,7 @@ export default function ChatbotPage() {
           </div>
 
           {/* Canvas + editor */}
-          <div className="flex h-[640px] overflow-hidden rounded-xl border bg-gray-50">
+          <div className="flex h-[calc(100vh-220px)] min-h-[560px] overflow-hidden rounded-xl border bg-gray-50">
             <div className="relative flex-1">
               <ReactFlowProvider key={draft.id ?? 'new'}>
                 <ChatbotCanvas

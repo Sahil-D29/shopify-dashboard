@@ -62,7 +62,7 @@ const StepNodeView = memo(function StepNodeView({ data, selected }: NodeProps<St
   return (
     <div
       // Fixed width inline: a global `.react-flow__node > div { width: 100% }` rule overrides w-64.
-      style={{ width: 256 }}
+      style={{ width: CARD_WIDTH }}
       className={`rounded-xl border-2 bg-white shadow-sm transition-colors ${
         selected ? 'border-indigo-500' : isStart ? 'border-indigo-300' : 'border-gray-200'
       }`}
@@ -111,6 +111,14 @@ const StepNodeView = memo(function StepNodeView({ data, selected }: NodeProps<St
 
 const nodeTypes = { step: StepNodeView };
 
+const CARD_WIDTH = 256;
+const COLUMN_GAP = CARD_WIDTH + 104;
+
+function estimateHeight(step: ChatbotStep): number {
+  const rows = (step.options?.length ?? 0) + (step.type === 'message' || step.type === 'question' || step.type === 'flow' ? 1 : 0) + (step.timeoutMinutes != null ? 1 : 0);
+  return 110 + rows * 28 + (step.saveAs ? 18 : 0) + (step.type === 'flow' ? 18 : 0) + 30;
+}
+
 /** Place steps without a saved position: columns by distance from the first step. */
 function autoLayout(steps: ChatbotStep[], startId: string | null): Record<string, { x: number; y: number }> {
   const level: Record<string, number> = {};
@@ -128,30 +136,39 @@ function autoLayout(steps: ChatbotStep[], startId: string | null): Record<string
       }
     }
   }
-  const rows: Record<number, number> = {};
+  // Stack cards in each column using their rough height so they never overlap.
+  const nextY: Record<number, number> = {};
   const positions: Record<string, { x: number; y: number }> = {};
+  const unreached = Math.max(0, ...Object.values(level)) + 1;
   for (const step of steps) {
-    const col = level[step.id] ?? Math.max(0, ...Object.values(level)) + 1;
-    const row = (rows[col] = (rows[col] ?? -1) + 1);
-    positions[step.id] = { x: col * 330, y: row * 230 };
+    const col = level[step.id] ?? unreached;
+    const y = nextY[col] ?? 0;
+    positions[step.id] = { x: col * COLUMN_GAP, y };
+    nextY[col] = y + estimateHeight(step) + 48;
   }
   return positions;
 }
 
-function buildEdges(steps: ChatbotStep[]): Edge[] {
+function buildEdges(steps: ChatbotStep[], x: Record<string, number>): Edge[] {
   const edges: Edge[] = [];
   const ids = new Set(steps.map(s => s.id));
   const add = (source: string, handle: string, target: string | null | undefined, timeout = false) => {
     if (!target || !ids.has(target)) return;
+    // A link back to an earlier step (e.g. "Main menu") would cut across the whole chart: draw it muted.
+    const back = (x[target] ?? 0) <= (x[source] ?? 0);
+    const color = timeout ? '#f59e0b' : back ? '#a5b4fc' : '#6366f1';
     edges.push({
       id: `${source}|${handle}`,
       source,
       sourceHandle: handle,
       target,
       targetHandle: 'in',
-      markerEnd: { type: MarkerType.ArrowClosed, color: timeout ? '#f59e0b' : '#6366f1' },
-      style: { stroke: timeout ? '#f59e0b' : '#6366f1', strokeWidth: 1.5, ...(timeout ? { strokeDasharray: '5 4' } : {}) },
-    });
+      type: 'smoothstep',
+      pathOptions: { borderRadius: 14, offset: back ? 28 : 20 },
+      zIndex: back ? 0 : 1,
+      markerEnd: { type: MarkerType.ArrowClosed, color, width: 16, height: 16 },
+      style: { stroke: color, strokeWidth: back ? 1.25 : 1.75, ...(timeout || back ? { strokeDasharray: '6 5' } : {}) },
+    } as Edge);
   };
   for (const step of steps) {
     if (step.type === 'message' || step.type === 'question' || step.type === 'flow') add(step.id, 'next', step.next);
@@ -209,7 +226,8 @@ export function ChatbotCanvas({
     );
   }, [steps, startStepId, selectedId, stats, flowNames, setNodes]);
 
-  const edges = useMemo(() => buildEdges(steps), [steps]);
+  const xById = useMemo(() => Object.fromEntries(nodes.map(n => [n.id, n.position.x])), [nodes]);
+  const edges = useMemo(() => buildEdges(steps, xById), [steps, xById]);
 
   const onConnect = useCallback(
     (c: Connection) => {
