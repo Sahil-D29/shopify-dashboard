@@ -1929,8 +1929,9 @@ model Chatbot {
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
-  store    Store            @relation(fields: [storeId], references: [id], onDelete: Cascade)
-  sessions ChatbotSession[]
+  store     Store             @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  sessions  ChatbotSession[]
+  stepStats ChatbotStepStat[]
 
   @@index([storeId])
   @@map("chatbots")
@@ -1945,6 +1946,7 @@ model ChatbotSession {
   conversationId    String
   currentStepId     String?
   status            String   @default("ACTIVE") // ACTIVE | PAUSED (agent replied) | ENDED
+  isTest            Boolean  @default(false) // started by "Send test": keeps working while the bot is off
   lastInteractionAt DateTime @default(now())
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
@@ -1954,4 +1956,20 @@ model ChatbotSession {
   @@unique([storeId, contactId])
   @@index([chatbotId])
   @@map("chatbot_sessions")
+}
+
+/// Per-step report counters for a chatbot.
+model ChatbotStepStat {
+  id        String   @id @default(uuid())
+  chatbotId String
+  stepId    String
+  reached   Int      @default(0) // times the step was sent
+  answered  Int      @default(0) // times a customer answered it (waiting steps)
+  timedOut  Int      @default(0) // times nobody answered before its timeout
+  updatedAt DateTime @updatedAt
+
+  chatbot Chatbot @relation(fields: [chatbotId], references: [id], onDelete: Cascade)
+
+  @@unique([chatbotId, stepId])
+  @@map("chatbot_step_stats")
 }

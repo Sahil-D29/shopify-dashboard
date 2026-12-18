@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requireStoreAccess } from '@/lib/tenant/api-helpers';
-import { validateChatbot, type ChatbotStep } from './types';
+import { WAITING_TYPES, validateChatbot, type ChatbotStep } from './types';
 
 export async function storeFromRequest(request: Request): Promise<{ storeId: string } | { error: NextResponse }> {
   try {
@@ -14,25 +14,43 @@ export async function storeFromRequest(request: Request): Promise<{ storeId: str
 
 /** Clean an incoming chatbot body. Returns data for Prisma, or validation errors. */
 export function parseChatbotBody(body: any): { data: Record<string, unknown> } | { errors: string[] } {
+  const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
   const steps: ChatbotStep[] = Array.isArray(body?.steps)
-    ? body.steps.map((s: any) => ({
-        id: String(s?.id ?? ''),
-        name: String(s?.name ?? '').trim(),
-        type: s?.type,
-        text: String(s?.text ?? ''),
-        ...(s?.type === 'message' ? { next: s?.next || null } : {}),
-        ...(s?.type === 'buttons' || s?.type === 'list'
-          ? {
-              options: (Array.isArray(s?.options) ? s.options : []).map((o: any) => ({
-                id: String(o?.id ?? ''),
-                title: String(o?.title ?? '').trim(),
-                ...(o?.description ? { description: String(o.description).trim() } : {}),
-                next: o?.next || null,
-              })),
-            }
-          : {}),
-        ...(s?.type === 'list' ? { listButton: String(s?.listButton ?? '').trim() } : {}),
-      }))
+    ? body.steps.map((s: any) => {
+        const type = s?.type;
+        const waiting = WAITING_TYPES.includes(type);
+        const hasNext = type === 'message' || type === 'question' || type === 'flow';
+        const hasOptions = type === 'buttons' || type === 'list';
+        const step: ChatbotStep = {
+          id: String(s?.id ?? ''),
+          name: str(s?.name),
+          type,
+          text: String(s?.text ?? ''),
+          ...(hasNext ? { next: s?.next || null } : {}),
+          ...(hasOptions
+            ? {
+                options: (Array.isArray(s?.options) ? s.options : []).map((o: any) => ({
+                  id: String(o?.id ?? ''),
+                  title: str(o?.title),
+                  ...(str(o?.description) ? { description: str(o.description) } : {}),
+                  next: o?.next || null,
+                })),
+              }
+            : {}),
+          ...(type === 'list' ? { listButton: str(s?.listButton) } : {}),
+          ...((type === 'question' || hasOptions) && str(s?.saveAs) ? { saveAs: str(s.saveAs) } : {}),
+          ...(type === 'flow'
+            ? { flowId: str(s?.flowId), flowCta: str(s?.flowCta), saveAnswers: Boolean(s?.saveAnswers) }
+            : {}),
+          ...(waiting && s?.timeoutMinutes != null && s?.timeoutMinutes !== ''
+            ? { timeoutMinutes: Number(s.timeoutMinutes), timeoutNext: s?.timeoutNext || null }
+            : {}),
+          ...(s?.position && Number.isFinite(s.position.x) && Number.isFinite(s.position.y)
+            ? { position: { x: Math.round(s.position.x), y: Math.round(s.position.y) } }
+            : {}),
+        };
+        return step;
+      })
     : [];
   const triggerKeywords: string[] = Array.isArray(body?.triggerKeywords)
     ? body.triggerKeywords.map((k: unknown) => String(k).trim()).filter(Boolean)

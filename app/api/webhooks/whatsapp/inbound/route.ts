@@ -138,14 +138,16 @@ export async function handleInboundPayload(body: InboundMessagePayload) {
               // Template quick-reply taps arrive as type "button"; interactive replies carry a title.
               // A submitted WhatsApp Flow arrives as interactive.nfm_reply: save the answers.
               let flowSummary: string | null = null;
+              let flowReply: Awaited<ReturnType<typeof recordFlowReply>> = null;
               if (anyMsg.interactive?.type === 'nfm_reply') {
                 try {
-                  flowSummary = await recordFlowReply({
+                  flowReply = await recordFlowReply({
                     storeId,
                     phone: normalizedPhone,
                     contactId: contact.id,
                     responseJson: anyMsg.interactive?.nfm_reply?.response_json,
                   });
+                  flowSummary = flowReply?.summary ?? null;
                 } catch (flowErr) {
                   console.error('[Inbound] Failed to record flow reply:', flowErr);
                 }
@@ -253,7 +255,22 @@ export async function handleInboundPayload(body: InboundMessagePayload) {
 
               // ─── Chatbots first (keyword start, button/list replies), then keyword auto-replies ────────
               let chatbotReplied = false;
-              if (anyMsg.interactive?.type !== 'nfm_reply') {
+              if (flowReply) {
+                // A Flow sent by a chatbot step: carry on with that chatbot.
+                try {
+                  const { handleChatbotFlowReply } = await import('@/lib/chatbot/engine');
+                  chatbotReplied = await handleChatbotFlowReply({
+                    storeId,
+                    contactId: contact.id,
+                    conversationId: conversation.id,
+                    phone: normalizedPhone,
+                    flowId: flowReply.flowId,
+                    answers: flowReply.answers,
+                  });
+                } catch (botErr) {
+                  console.error('[Inbound] Chatbot flow reply error:', botErr);
+                }
+              } else if (anyMsg.interactive?.type !== 'nfm_reply') {
                 try {
                   const { handleChatbotInbound } = await import('@/lib/chatbot/engine');
                   chatbotReplied = await handleChatbotInbound({

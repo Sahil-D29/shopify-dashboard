@@ -215,14 +215,14 @@ export async function handleFlowResponse(params: {
 
 /**
  * Handle an inbound `nfm_reply` (a submitted flow). Returns a short text summary
- * for the chat message, or null when the reply isn't one of our flows.
+ * for the chat message plus the answers, or null when the reply isn't one of our flows.
  */
 export async function recordFlowReply(params: {
   storeId: string;
   phone: string;
   contactId?: string;
   responseJson: string | undefined;
-}): Promise<string | null> {
+}): Promise<{ summary: string; flowId: string; answers: Record<string, unknown> } | null> {
   let reply: Record<string, unknown>;
   try {
     reply = JSON.parse(params.responseJson || '{}');
@@ -251,5 +251,5 @@ export async function recordFlowReply(params: {
   const summary = Object.entries(answers)
     .map(([k, v]) => `${k.trim()}: ${Array.isArray(v) ? v.join(', ') : String(v ?? '')}`)
     .join('\n');
-  return `Flow "${flow.name}" submitted\n${summary}`.slice(0, 1000);
+  return { summary: `Flow "${flow.name}" submitted\n${summary}`.slice(0, 1000), flowId: flow.id, answers };
 }
