@@ -389,7 +389,7 @@ export default function ChatbotPage() {
                 />
               </ReactFlowProvider>
               <p className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 rounded bg-white/90 px-2 py-1 text-[11px] text-gray-500 shadow-sm">
-                Click a step to edit · drag from a dot to another step to connect · select a line and press Delete to remove it
+                Click a step to edit · drag from a dot to another step to connect · select a line and press Delete to remove it · Ctrl + scroll to zoom
               </p>
             </div>
             {selectedStep && (

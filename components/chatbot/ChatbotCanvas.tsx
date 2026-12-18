@@ -264,6 +264,9 @@ export function ChatbotCanvas({
       fitView
       fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
       minZoom={0.3}
+      // Mouse wheel scrolls the page; zoom with Ctrl+wheel, pinch, or the +/- buttons.
+      zoomOnScroll={false}
+      preventScrolling={false}
       proOptions={{ hideAttribution: true }}
     >
       <Background gap={20} color="#e5e7eb" />
