@@ -152,6 +152,13 @@ export const SIDEBAR_CATALOG = [
     routePrefixes: ['/flows'],
   },
   {
+    key: 'chatbot',
+    label: 'Chatbot',
+    group: 'main',
+    href: '/chatbot',
+    routePrefixes: ['/chatbot'],
+  },
+  {
     key: 'analytics',
     label: 'Analytics',
     group: 'main',

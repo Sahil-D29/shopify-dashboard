@@ -14,7 +14,7 @@ import { prepareTemplateWithDefinition } from './template-send';
 import { renderTemplateText } from './template-render';
 import type { TemplateInput } from './template-payload';
 import { configurationIssue, errorIssues, providerIssue, SendValidationError, type SendIssue } from './issues';
-export type SendMessageType = 'text' | 'template' | 'image' | 'video' | 'document' | 'audio';
+export type SendMessageType = 'text' | 'template' | 'image' | 'video' | 'document' | 'audio' | 'interactive';
 
 export interface SendMessageOptions {
   storeId: string;
@@ -35,6 +35,10 @@ export interface SendMessageOptions {
   caption?: string;
   /** Document file name shown to the customer. */
   fileName?: string;
+  // Interactive message (reply buttons / list): the Graph API `interactive` object
+  interactive?: Record<string, unknown>;
+  /** Button labels shown under the message in Live Chat. */
+  interactiveButtons?: string[];
   // Who sent it (user ID, null for system/auto)
   sentBy?: string | null;
 }
@@ -148,6 +152,8 @@ export async function sendWhatsAppMessage(opts: SendMessageOptions): Promise<Sen
         sentBy: opts.sentBy || null,
         ...(renderedTemplate?.buttons.length
           ? { metadata: { templateButtons: renderedTemplate.buttons } }
+          : opts.interactiveButtons?.length
+            ? { metadata: { templateButtons: opts.interactiveButtons, interactive: true } }
           : opts.fileName
             ? { metadata: { fileName: opts.fileName } }
             : {}),
@@ -177,6 +183,16 @@ export async function sendWhatsAppMessage(opts: SendMessageOptions): Promise<Sen
     } catch (costError) {
       console.error('[sendWhatsAppMessage] Cost tracking error:', costError);
       // Don't fail the send if cost tracking fails
+    }
+
+    // An agent replied by hand: pause any chatbot talking to this contact.
+    if (opts.sentBy) {
+      try {
+        const { pauseChatbotForContact } = await import('@/lib/chatbot/engine');
+        await pauseChatbotForContact(opts.storeId, opts.contactId);
+      } catch (pauseError) {
+        console.error('[sendWhatsAppMessage] Chatbot pause error:', pauseError);
+      }
     }
 
     if (whatsappMessageId) await replayDeliveryReceipt(whatsappMessageId, opts.storeId);
@@ -255,6 +271,13 @@ function buildMessagePayload(opts: SendMessageOptions, formattedPhone: string): 
         },
       };
 
+    case 'interactive':
+      return {
+        ...base,
+        type: 'interactive',
+        interactive: opts.interactive,
+      };
+
     case 'audio':
       return {
         ...base,
@@ -276,8 +299,9 @@ function buildMessagePayload(opts: SendMessageOptions, formattedPhone: string): 
 /**
  * Map send type string to Prisma MessageType enum
  */
-function mapSendTypeToMessageType(type: SendMessageType): 'TEXT' | 'IMAGE' | 'VIDEO' | 'DOCUMENT' | 'AUDIO' | 'TEMPLATE' {
-  const map: Record<SendMessageType, 'TEXT' | 'IMAGE' | 'VIDEO' | 'DOCUMENT' | 'AUDIO' | 'TEMPLATE'> = {
+function mapSendTypeToMessageType(type: SendMessageType): 'TEXT' | 'IMAGE' | 'VIDEO' | 'DOCUMENT' | 'AUDIO' | 'TEMPLATE' | 'INTERACTIVE' {
+  const map: Record<SendMessageType, 'TEXT' | 'IMAGE' | 'VIDEO' | 'DOCUMENT' | 'AUDIO' | 'TEMPLATE' | 'INTERACTIVE'> = {
+    interactive: 'INTERACTIVE',
     text: 'TEXT',
     template: 'TEMPLATE',
     image: 'IMAGE',

@@ -297,6 +297,7 @@ model Store {
   quickReplies      QuickReply[]
   autoReplyRules    AutoReplyRule[]
   whatsappFlows     WhatsAppFlow[]
+  chatbots          Chatbot[]
   apiKeys           ApiKey[]
   customEventDefs   CustomEventDefinition[]
   emailTemplates    EmailTemplate[]         @relation("StoreEmailTemplates")
@@ -1908,4 +1909,49 @@ model UserNotification {
   @@index([userId, readAt])
   @@index([storeId])
   @@map("user_notifications")
+}
+
+/// WhatsApp chatbot: keyword-started, button/list driven conversation.
+/// `steps` is an array of { id, name, type: message|buttons|list, text, next?, options?[{ id, title, description?, next? }], listButton? }.
+model Chatbot {
+  id              String   @id @default(uuid())
+  storeId         String
+  name            String
+  isActive        Boolean  @default(false)
+  triggerKeywords String[] @default([])
+  matchType       String   @default("exact") // exact | contains
+  steps           Json     @default("[]")
+  startStepId     String?
+  fallbackText    String?
+  totalStarted    Int      @default(0)
+  totalCompleted  Int      @default(0)
+  createdBy       String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  store    Store            @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  sessions ChatbotSession[]
+
+  @@index([storeId])
+  @@map("chatbots")
+}
+
+/// Where a contact is in a chatbot. One per contact per store; restarted by a trigger keyword.
+model ChatbotSession {
+  id                String   @id @default(uuid())
+  storeId           String
+  chatbotId         String
+  contactId         String
+  conversationId    String
+  currentStepId     String?
+  status            String   @default("ACTIVE") // ACTIVE | PAUSED (agent replied) | ENDED
+  lastInteractionAt DateTime @default(now())
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  chatbot Chatbot @relation(fields: [chatbotId], references: [id], onDelete: Cascade)
+
+  @@unique([storeId, contactId])
+  @@index([chatbotId])
+  @@map("chatbot_sessions")
 }

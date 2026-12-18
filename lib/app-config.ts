@@ -177,6 +177,7 @@ const REVIEW_SAFE_DEFAULT_HIDDEN_ITEMS: SidebarItemKey[] = [
   'abandoned_carts',
   'email_marketing',
   'flows',
+  'chatbot',
   'settings_team',
   'settings_custom_events',
   'settings_api_keys',

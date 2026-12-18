@@ -251,8 +251,26 @@ export async function handleInboundPayload(body: InboundMessagePayload) {
                 // Non-fatal
               }
 
-              // ─── Check Auto-Reply Rules ────────
-              if (text?.body) {
+              // ─── Chatbots first (keyword start, button/list replies), then keyword auto-replies ────────
+              let chatbotReplied = false;
+              if (anyMsg.interactive?.type !== 'nfm_reply') {
+                try {
+                  const { handleChatbotInbound } = await import('@/lib/chatbot/engine');
+                  chatbotReplied = await handleChatbotInbound({
+                    storeId,
+                    contactId: contact.id,
+                    conversationId: conversation.id,
+                    phone: normalizedPhone,
+                    text: text?.body || anyMsg.button?.text || anyMsg.interactive?.button_reply?.title
+                      || anyMsg.interactive?.list_reply?.title || '',
+                    replyId: anyMsg.interactive?.button_reply?.id || anyMsg.interactive?.list_reply?.id
+                      || anyMsg.button?.payload || null,
+                  });
+                } catch (botErr) {
+                  console.error('[Inbound] Chatbot error:', botErr);
+                }
+              }
+              if (!chatbotReplied && text?.body) {
                 await checkAutoReplyRules(storeId, contact.id, conversation.id, normalizedPhone, text.body);
               }
 

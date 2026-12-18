@@ -23,6 +23,7 @@ import {
   Loader2,
   Contact,
   Workflow,
+  Bot,
   BarChart3,
   CreditCard,
   Mail,
@@ -557,6 +558,22 @@ export function Sidebar({ onClose, isMobile = false }: SidebarProps) {
         >
           <Workflow className="h-5 w-5 shrink-0" />
           Flows
+        </Link>
+        ))}
+
+        {isEnabled('chatbot') && (isLocked('chatbot') ? lockedItem(Bot, 'Chatbot') : (
+        <Link
+          href="/chatbot"
+          onClick={isMobile ? onClose : undefined}
+          className={cn(
+            "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+            pathname?.startsWith('/chatbot')
+              ? "bg-gray-800 text-white"
+              : "text-gray-400 hover:bg-gray-800 hover:text-white"
+          )}
+        >
+          <Bot className="h-5 w-5 shrink-0" />
+          Chatbot
         </Link>
         ))}
 
