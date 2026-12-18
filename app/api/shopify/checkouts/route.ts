@@ -4,6 +4,7 @@ import { getShopifyClientAsync } from '@/lib/shopify/api-helper';
 import type { ShopifyCheckout, ShopifyCheckoutListResponse } from '@/lib/types/shopify-checkout';
 import { cache } from '@/lib/utils/cache';
 import { requireStoreAccess } from '@/lib/tenant/api-helpers';
+import { prisma } from '@/lib/prisma';
 
 export const runtime = 'nodejs';
 
@@ -13,6 +14,53 @@ const parseLimit = (value: string | null, fallback: number): number => {
   const parsed = Number(value ?? fallback);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 };
+
+const blank = (value: unknown): boolean => value == null || String(value).trim() === '';
+
+/**
+ * Without Shopify's protected customer data access, abandoned checkouts come back with
+ * the customer's name, email, phone and addresses removed (only the customer id is left).
+ * Fill those in from this store's own Contacts, matched on shopifyCustomerId.
+ */
+async function fillContactDetails(storeId: string, checkouts: ShopifyCheckout[]): Promise<void> {
+  try {
+    const ids = new Set<string>();
+    for (const checkout of checkouts as any[]) {
+      const id = checkout?.customer?.id;
+      if (id != null) {
+        ids.add(String(id));
+        ids.add(`gid://shopify/Customer/${id}`);
+      }
+    }
+    if (ids.size === 0) return;
+
+    const contacts = await prisma.contact.findMany({
+      where: { storeId, shopifyCustomerId: { in: Array.from(ids) } },
+      select: { shopifyCustomerId: true, name: true, firstName: true, lastName: true, email: true, phone: true },
+    });
+    const byId = new Map<string, (typeof contacts)[number]>();
+    for (const contact of contacts) {
+      if (!contact.shopifyCustomerId) continue;
+      byId.set(contact.shopifyCustomerId.replace('gid://shopify/Customer/', ''), contact);
+    }
+
+    for (const checkout of checkouts as any[]) {
+      const customer = checkout?.customer;
+      const contact = customer?.id != null ? byId.get(String(customer.id)) : undefined;
+      if (!contact) continue;
+
+      if (blank(customer.first_name) && blank(customer.last_name)) {
+        const [first, ...rest] = (contact.name ?? '').trim().split(/\s+/);
+        customer.first_name = contact.firstName || first || null;
+        customer.last_name = contact.lastName || (contact.firstName ? null : rest.join(' ') || null);
+      }
+      if (blank(checkout.email) && contact.email) checkout.email = contact.email;
+      if (blank(checkout.phone) && contact.phone) checkout.phone = contact.phone;
+    }
+  } catch (error) {
+    console.warn('[checkouts] contact lookup failed, showing Shopify data only:', getErrorMessage(error));
+  }
+}
 
 interface CheckoutsCacheEntry {
   checkouts: ShopifyCheckout[];
@@ -69,6 +117,8 @@ export async function GET(request: NextRequest) {
         return dateB - dateA;
       })
       .slice(0, limit);
+
+    await fillContactDetails(storeId, sortedCheckouts as ShopifyCheckout[]);
 
     const lastSynced = Date.now();
 

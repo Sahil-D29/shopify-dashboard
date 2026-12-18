@@ -30,6 +30,16 @@ type AbandonedCheckout = ShopifyCheckout & {
   } | null;
 };
 
+const customerName = (cart: AbandonedCheckout): string => {
+  const name = [cart.customer?.first_name, cart.customer?.last_name]
+    .filter(part => typeof part === 'string' && part.trim() && part !== 'undefined')
+    .join(' ')
+    .trim();
+  if (name) return name;
+  const id = (cart.customer as { id?: number | string } | null | undefined)?.id;
+  return id != null ? `Customer #${id}` : 'Guest';
+};
+
 function AbandonedCartsContent() {
   const [carts, setCarts] = useState<AbandonedCheckout[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -160,7 +170,7 @@ function AbandonedCartsContent() {
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="break-words text-sm font-semibold text-gray-900">
-                      {cart.customer ? `${cart.customer.first_name} ${cart.customer.last_name}` : 'Guest'}
+                      {customerName(cart)}
                     </p>
                     <p className="mt-1 break-words [overflow-wrap:anywhere] text-xs text-gray-500">{cart.email || cart.phone || 'No contact information'}</p>
                   </div>
@@ -215,9 +225,7 @@ function AbandonedCartsContent() {
                     <TableCell className="text-xs text-muted-foreground">{cart.id}</TableCell>
                     <TableCell className="text-xs text-muted-foreground truncate max-w-[140px]" title={cart.token}>{cart.token}</TableCell>
                     <TableCell className="font-medium">
-                      {cart.customer 
-                        ? `${cart.customer.first_name} ${cart.customer.last_name}`
-                        : 'Guest'}
+                      {customerName(cart)}
                     </TableCell>
                     <TableCell>{cart.email || 'N/A'}</TableCell>
                     <TableCell>{cart.phone || 'N/A'}</TableCell>
