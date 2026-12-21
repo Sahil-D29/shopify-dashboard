@@ -13,6 +13,7 @@
  * suffix: the purchase is still attributed, but clicks without a purchase aren't counted.
  */
 import crypto from 'crypto';
+import { getStoreAccessTokenById } from '@/lib/shopify/expiring-token';
 import { prisma } from '@/lib/prisma';
 import { getBaseUrl } from '@/lib/utils/getBaseUrl';
 import { normalizePhone } from '@/lib/whatsapp/normalize-phone';
@@ -351,7 +352,36 @@ export async function attributeOrderToLink(storeId: string, shopDomain: string, 
     });
   }
   console.log(`[links] Order ${orderId} attributed to ${link.source} ${link.sourceId} via ${method}`);
+  await tagShopifyOrder(storeId, orderId, link).catch((error) =>
+    console.warn(`[links] Could not tag order ${orderId} in Shopify:`, error instanceof Error ? error.message : error),
+  );
   return link;
+}
+
+/** Shopify order tags for an order credited to a WhatsApp link, e.g. dorza, dorza-chatbot, dorza-diwali-sale. */
+export function orderTagsFor(link: { source: string; sourceName?: string | null }): string[] {
+  const tags = ['dorza', `dorza-${link.source}`];
+  const name = slug(link.sourceName ?? '');
+  if (name) tags.push(`dorza-${name}`.slice(0, 40).replace(/-+$/, ''));
+  return tags;
+}
+
+/** Adds the Dorza tags to the order in Shopify admin (tagsAdd keeps the order's existing tags). */
+async function tagShopifyOrder(storeId: string, orderId: string, link: { source: string; sourceName?: string | null }) {
+  const auth = await getStoreAccessTokenById(storeId);
+  if (!auth) return;
+  const version = process.env.SHOPIFY_API_VERSION || '2026-07';
+  const response = await fetch(`https://${auth.shop}/admin/api/${version}/graphql.json`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': auth.token },
+    body: JSON.stringify({
+      query: 'mutation($id: ID!, $tags: [String!]!) { tagsAdd(id: $id, tags: $tags) { userErrors { field message } } }',
+      variables: { id: `gid://shopify/Order/${orderId}`, tags: orderTagsFor(link) },
+    }),
+  });
+  const json: any = await response.json().catch(() => ({}));
+  const problem = json.errors?.[0]?.message ?? json.data?.tagsAdd?.userErrors?.[0]?.message;
+  if (!response.ok || problem) throw new Error(problem ?? `HTTP ${response.status}`);
 }
 
 /** Clicks / orders / revenue from tracked links, per source id (for reports). */
