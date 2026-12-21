@@ -160,7 +160,11 @@ export async function runCampaignWorkerStep(targetCampaignId?: string): Promise<
         // All new campaign types default to WhatsApp delivery
         const phone = normalizePhone(customer.phone ?? customer.default_address?.phone ?? '');
         try {
-          const result = await sendTemplate(storeId, phone, templateInput, { customer }, definition);
+          const result = await sendTemplate(storeId, phone, templateInput, { customer }, definition, {
+            source: 'campaign',
+            sourceId: campaign.id,
+            sourceName: campaign.name,
+          });
           await logSuccess(result.messageId);
           sent++;
         } catch (error) {

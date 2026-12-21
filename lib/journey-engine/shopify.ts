@@ -76,6 +76,8 @@ export interface SendWhatsAppPayload {
   storeId?: string;
   input?: TemplateInput;
   context?: Record<string, any>;
+  /** Track links in this message (clicks + purchase attribution). */
+  tracking?: { source: 'journey'; sourceId: string; sourceName?: string; stepId?: string; refId?: string };
 }
 
 export interface SendWhatsAppResult {
@@ -94,7 +96,7 @@ export async function sendWhatsAppMessage(payload: SendWhatsAppPayload): Promise
   try {
     const result = await sendTemplate(payload.storeId ?? '', payload.to, {
       templateName: payload.template, templateLanguage: payload.language, components: payload.components, ...payload.input,
-    }, payload.context);
+    }, payload.context, undefined, payload.tracking);
     if (payload.storeId) {
       await recordOutboundTemplate({
         storeId: payload.storeId,

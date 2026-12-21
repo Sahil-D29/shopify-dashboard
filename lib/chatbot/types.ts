@@ -1,6 +1,6 @@
 /** Chatbot step definitions, shared by the engine, the API and the editor. */
 
-export type ChatbotStepType = 'message' | 'buttons' | 'list' | 'question' | 'flow' | 'handover';
+export type ChatbotStepType = 'message' | 'link' | 'buttons' | 'list' | 'question' | 'flow' | 'handover';
 
 export interface ChatbotOption {
   id: string;
@@ -16,7 +16,7 @@ export interface ChatbotStep {
   type: ChatbotStepType;
   /** Message text (for flow steps: the message above the "open form" button). */
   text: string;
-  /** message / question / flow: step that follows; empty ends the chat. */
+  /** message / link / question / flow: step that follows; empty ends the chat. */
   next?: string | null;
   /** buttons (1-3) and list (1-10) steps. */
   options?: ChatbotOption[];
@@ -28,6 +28,9 @@ export interface ChatbotStep {
   flowId?: string;
   flowCta?: string;
   saveAnswers?: boolean;
+  /** link steps: the website button (opens linkUrl; clicks and purchases are tracked). */
+  linkUrl?: string;
+  linkLabel?: string;
   /** Steps that wait for a reply: after this many minutes without one, go to timeoutNext (empty: end chat). */
   timeoutMinutes?: number | null;
   timeoutNext?: string | null;
@@ -39,6 +42,7 @@ export const WAITING_TYPES: ChatbotStepType[] = ['buttons', 'list', 'question', 
 
 export const STEP_TYPE_LABELS: Record<ChatbotStepType, string> = {
   message: 'Text message',
+  link: 'Link button',
   buttons: 'Reply buttons',
   list: 'List',
   question: 'Ask a question',
@@ -55,6 +59,7 @@ export const LIMITS = {
   listDescription: 72,
   listButton: 20,
   flowCta: 20,
+  linkLabel: 20,
   /** Replies only reach customers within 24h of their last message. */
   timeoutMaxMinutes: 23 * 60,
 } as const;
@@ -113,6 +118,20 @@ export function validateChatbot(input: {
       continue;
     }
     if (step.type === 'handover') continue;
+    if (step.type === 'link') {
+      const label = step.linkLabel?.trim() ?? '';
+      if (!label) errors.push(`"${name}" needs a button label`);
+      if (label.length > LIMITS.linkLabel) errors.push(`"${name}" button label is longer than ${LIMITS.linkLabel} characters`);
+      let ok = false;
+      try {
+        ok = /^https?:$/.test(new URL(step.linkUrl ?? '').protocol);
+      } catch {
+        ok = false;
+      }
+      if (!ok) errors.push(`"${name}" needs a full link starting with https://`);
+      checkNext(step.next, `"${name}"`);
+      continue;
+    }
     if (step.type === 'flow') {
       if (!step.flowId) errors.push(`"${name}": choose which WhatsApp Flow to send`);
       if ((step.flowCta?.trim().length ?? 0) > LIMITS.flowCta) errors.push(`"${name}" button label is longer than ${LIMITS.flowCta} characters`);

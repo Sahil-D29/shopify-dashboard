@@ -35,6 +35,8 @@ export async function proxy(request: NextRequest) {
   const isPublicMedia = pathname.startsWith("/api/media/public/");
   const isApiTracking = pathname === "/api/tracking/events";
   const isShopifyAppProxy = pathname.startsWith("/api/journey-click/");
+  // Tracked WhatsApp links (app.dorza.io/l/<code>): opened by customers, no session.
+  const isTrackedLink = pathname.startsWith("/l/");
   const isDisabledDebugApi = [
     "/api/settings/whatsapp/full",
     "/api/whatsapp/debug",
@@ -44,7 +46,7 @@ export async function proxy(request: NextRequest) {
     "/api/test-route",
   ].includes(pathname);
 
-  if (isApiAuth || isApiHealth || isApiWebhook || isApiCron || isPublicApi || isPublicMedia || isApiTracking || isShopifyAppProxy || isDisabledDebugApi || isApiAdminAuth) {
+  if (isApiAuth || isApiHealth || isApiWebhook || isApiCron || isPublicApi || isPublicMedia || isApiTracking || isShopifyAppProxy || isTrackedLink || isDisabledDebugApi || isApiAdminAuth) {
     return NextResponse.next();
   }
 

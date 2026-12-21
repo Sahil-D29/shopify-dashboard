@@ -19,7 +19,7 @@ export function parseChatbotBody(body: any): { data: Record<string, unknown> } |
     ? body.steps.map((s: any) => {
         const type = s?.type;
         const waiting = WAITING_TYPES.includes(type);
-        const hasNext = type === 'message' || type === 'question' || type === 'flow';
+        const hasNext = type === 'message' || type === 'link' || type === 'question' || type === 'flow';
         const hasOptions = type === 'buttons' || type === 'list';
         const step: ChatbotStep = {
           id: String(s?.id ?? ''),
@@ -38,6 +38,7 @@ export function parseChatbotBody(body: any): { data: Record<string, unknown> } |
               }
             : {}),
           ...(type === 'list' ? { listButton: str(s?.listButton) } : {}),
+          ...(type === 'link' ? { linkUrl: str(s?.linkUrl), linkLabel: str(s?.linkLabel) } : {}),
           ...((type === 'question' || hasOptions) && str(s?.saveAs) ? { saveAs: str(s.saveAs) } : {}),
           ...(type === 'flow'
             ? { flowId: str(s?.flowId), flowCta: str(s?.flowCta), saveAnswers: Boolean(s?.saveAnswers) }

@@ -54,6 +54,9 @@ interface CampaignAnalytics {
   totalClicked: number;
   totalConverted: number;
   campaignRevenue: number;
+  /** Campaigns + journeys + chatbots. */
+  attributedRevenue?: number;
+  attributedOrders?: number;
   deliveryRate: number;
   readRate: number;
   conversionRate: number;
@@ -1000,8 +1003,8 @@ function DashboardContent() {
           <div className="grid gap-4 sm:grid-cols-2 sm:gap-6 lg:grid-cols-3">
             <MetricCard
               title="Dorza Attributed Revenue"
-              value={formatCurrency(data.campaignAnalytics.campaignRevenue)}
-              subtitle="Verified campaign conversions only"
+              value={formatCurrency(data.campaignAnalytics.attributedRevenue ?? data.campaignAnalytics.campaignRevenue)}
+              subtitle={`${data.campaignAnalytics.attributedOrders ?? data.campaignAnalytics.totalConverted} orders from WhatsApp campaigns, journeys and chatbots`}
               icon={DollarSign}
               accent="warm"
             />

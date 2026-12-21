@@ -17,6 +17,19 @@ const ZERO_ANALYTICS = {
   conversionRate: 0,
 };
 
+/** Orders credited to journeys and chatbots through tracked links (campaign ones are in campaign logs). */
+async function otherLinkConversions(storeId: string) {
+  const rows = await prisma.trackedLink.groupBy({
+    by: ['source'],
+    where: { storeId, source: { in: ['journey', 'chatbot'] }, convertedOrderId: { not: null } },
+    _sum: { convertedAmount: true },
+    _count: { _all: true },
+  }).catch(() => []);
+  const bySource: Record<string, { orders: number; revenue: number }> = {};
+  for (const r of rows) bySource[r.source] = { orders: r._count._all, revenue: r._sum.convertedAmount ?? 0 };
+  return bySource;
+}
+
 export async function GET(request: NextRequest) {
   try {
     let storeId = await getCurrentStoreId(request);
@@ -71,7 +84,15 @@ export async function GET(request: NextRequest) {
     const readRate = totalDelivered > 0 ? (totalOpened / totalDelivered) * 100 : 0;
     const conversionRate = totalMessagesSent > 0 ? (totalConverted / totalMessagesSent) * 100 : 0;
 
+    const other = await otherLinkConversions(storeId);
+    const journeyRevenue = other.journey?.revenue ?? 0;
+    const chatbotRevenue = other.chatbot?.revenue ?? 0;
     return NextResponse.json({
+      // All WhatsApp revenue credited through tracked links / verified UTMs: campaigns + journeys + chatbots.
+      attributedRevenue: campaignRevenue + journeyRevenue + chatbotRevenue,
+      attributedOrders: totalConverted + (other.journey?.orders ?? 0) + (other.chatbot?.orders ?? 0),
+      journeyRevenue,
+      chatbotRevenue,
       totalCampaigns,
       totalMessagesSent,
       totalDelivered,

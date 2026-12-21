@@ -37,6 +37,9 @@ interface Chatbot {
 }
 
 interface Report {
+  linkClicks?: number;
+  orders?: number;
+  revenue?: number;
   started: number;
   completed: number;
   handedOver: number;
@@ -359,6 +362,18 @@ export default function ChatbotPage() {
                 </span>
                 <span>
                   With your team <b className="text-gray-900">{report.handedOver}</b>
+                </span>
+                <span>
+                  Link clicks <b className="text-gray-900">{report.linkClicks ?? 0}</b>
+                </span>
+                <span>
+                  Orders <b className="text-gray-900">{report.orders ?? 0}</b>
+                </span>
+                <span>
+                  Revenue{' '}
+                  <b className="text-gray-900">
+                    {new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(report.revenue ?? 0)}
+                  </b>
                 </span>
               </div>
             )}

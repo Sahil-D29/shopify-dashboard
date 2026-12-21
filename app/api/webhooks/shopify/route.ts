@@ -1,5 +1,6 @@
 export const dynamic = 'force-dynamic';
 import crypto from 'crypto';
+import { attributeOrderToLink } from '@/lib/links/tracking';
 
 import { NextRequest, NextResponse } from 'next/server';
 
@@ -81,8 +82,11 @@ export async function POST(request: NextRequest) {
 
   // ─── Campaign conversion attribution (orders/create) ────────
   try {
-    if (topic === 'orders/create') {
-      await attributeOrderToCampaign(payload, shopHeader);
+    if (topic === 'orders/create' && shopHeader) {
+      // Tracked WhatsApp links (campaigns, journeys, chatbots) first; legacy UTM matching as fallback.
+      const store = await prisma.store.findUnique({ where: { shopifyDomain: shopHeader }, select: { id: true } });
+      const credited = store ? await attributeOrderToLink(store.id, shopHeader, payload) : null;
+      if (!credited) await attributeOrderToCampaign(payload, shopHeader);
     }
   } catch (error) {
     console.error('[webhooks][shopify] Campaign attribution error:', error);

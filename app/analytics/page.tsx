@@ -100,7 +100,16 @@ interface MessageOverview {
   totalCost: number;
 }
 
+interface AttributedOverview {
+  revenue: number;
+  orders: number;
+  campaigns: { orders: number; revenue: number };
+  journeys: { orders: number; revenue: number };
+  chatbots: { orders: number; revenue: number };
+}
+
 interface WhatsAppOverview {
+  attributed?: AttributedOverview;
   campaigns: CampaignOverview;
   contacts: ContactOverview;
   conversations: ConversationOverview;
@@ -354,9 +363,15 @@ function AnalyticsContent() {
             <DollarSign className="h-4 w-4 text-green-500" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{formatCurrency(c?.totalRevenue ?? 0)}</div>
+            <div className="text-2xl font-bold">{formatCurrency(overview?.attributed?.revenue ?? c?.totalRevenue ?? 0)}</div>
             <p className="text-xs text-muted-foreground mt-1">
-              {formatNumber(c?.totalConverted ?? 0)} conversions
+              {formatNumber(overview?.attributed?.orders ?? c?.totalConverted ?? 0)} orders
+              {overview?.attributed && (
+                <>
+                  {' · '}campaigns {formatCurrency(overview.attributed.campaigns.revenue)} · journeys{' '}
+                  {formatCurrency(overview.attributed.journeys.revenue)} · chatbots {formatCurrency(overview.attributed.chatbots.revenue)}
+                </>
+              )}
             </p>
           </CardContent>
         </Card>

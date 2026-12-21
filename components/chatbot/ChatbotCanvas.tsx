@@ -14,7 +14,7 @@ import {
   type Node,
   type NodeProps,
 } from '@xyflow/react';
-import { Bot, Clock, FileText, Hand, HelpCircle, List, MessageSquare, MousePointerClick, Star } from 'lucide-react';
+import { Bot, Clock, ExternalLink, FileText, Hand, HelpCircle, Link2, List, MessageSquare, MousePointerClick, Star } from 'lucide-react';
 import { STEP_TYPE_LABELS, WAITING_TYPES, type ChatbotStep, type ChatbotStepType } from '@/lib/chatbot/types';
 
 export interface StepStats {
@@ -34,6 +34,7 @@ type StepNode = Node<StepNodeData, 'step'>;
 
 const TYPE_ICON: Record<ChatbotStepType, React.ElementType> = {
   message: MessageSquare,
+  link: Link2,
   buttons: MousePointerClick,
   list: List,
   question: HelpCircle,
@@ -86,7 +87,13 @@ const StepNodeView = memo(function StepNodeView({ data, selected }: NodeProps<St
                 {option.title || 'Untitled'}
               </Row>
             ))}
-          {(step.type === 'message' || step.type === 'question' || step.type === 'flow') && (
+          {(step.type === 'link') && (
+            <p className="flex items-center gap-1 truncate rounded-md border border-indigo-100 bg-indigo-50 px-2 py-1 text-xs font-medium text-indigo-700">
+              <ExternalLink className="h-3 w-3 shrink-0" />
+              {step.linkLabel || 'Button'}
+            </p>
+          )}
+          {(step.type === 'message' || step.type === 'link' || step.type === 'question' || step.type === 'flow') && (
             <Row id="next">{step.type === 'question' ? 'After answer' : step.type === 'flow' ? 'After submit' : 'Then'}</Row>
           )}
           {WAITING_TYPES.includes(step.type) && step.timeoutMinutes != null && (
@@ -115,7 +122,7 @@ const CARD_WIDTH = 256;
 const COLUMN_GAP = CARD_WIDTH + 104;
 
 function estimateHeight(step: ChatbotStep): number {
-  const rows = (step.options?.length ?? 0) + (step.type === 'message' || step.type === 'question' || step.type === 'flow' ? 1 : 0) + (step.timeoutMinutes != null ? 1 : 0);
+  const rows = (step.options?.length ?? 0) + (step.type === 'message' || step.type === 'link' || step.type === 'question' || step.type === 'flow' ? 1 : 0) + (step.type === 'link' ? 1 : 0) + (step.timeoutMinutes != null ? 1 : 0);
   return 110 + rows * 28 + (step.saveAs ? 18 : 0) + (step.type === 'flow' ? 18 : 0) + 30;
 }
 
@@ -171,7 +178,7 @@ function buildEdges(steps: ChatbotStep[], x: Record<string, number>): Edge[] {
     } as Edge);
   };
   for (const step of steps) {
-    if (step.type === 'message' || step.type === 'question' || step.type === 'flow') add(step.id, 'next', step.next);
+    if (step.type === 'message' || step.type === 'link' || step.type === 'question' || step.type === 'flow') add(step.id, 'next', step.next);
     for (const option of step.options ?? []) add(step.id, `opt:${option.id}`, option.next);
     if (step.timeoutMinutes != null) add(step.id, 'timeout', step.timeoutNext, true);
   }

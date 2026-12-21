@@ -17,6 +17,7 @@ import { prisma } from '@/lib/prisma';
 import { Prisma } from '@prisma/client';
 import { sendWhatsAppMessage } from '@/lib/whatsapp/send-message';
 import { normalizePhone } from '@/lib/whatsapp/normalize-phone';
+import { createTrackedLink, setLinksMessageId, trackTextLinks, type LinkTracking } from '@/lib/links/tracking';
 import { LIMITS, WAITING_TYPES, type ChatbotOption, type ChatbotStep } from './types';
 
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
@@ -97,9 +98,55 @@ async function saveToContact(contactId: string, values: Record<string, unknown>)
   });
 }
 
-async function sendStep(ctx: InboundContext, step: ChatbotStep): Promise<boolean> {
-  const text = clip(step.text.trim(), LIMITS.text);
+async function sendStep(ctx: InboundContext, step: ChatbotStep, bot: { id: string; name: string }): Promise<boolean> {
+  const tracking: LinkTracking = {
+    storeId: ctx.storeId,
+    source: 'chatbot',
+    sourceId: bot.id,
+    sourceName: bot.name,
+    stepId: step.id,
+    phone: ctx.phone,
+    contactId: ctx.contactId,
+  };
+  // Links typed into the message are swapped for tracked short links.
+  let linkIds: string[] = [];
+  let text = clip(step.text.trim(), LIMITS.text);
+  try {
+    const tracked = await trackTextLinks(text, tracking);
+    text = clip(tracked.text, LIMITS.text);
+    linkIds = tracked.linkIds;
+  } catch (error) {
+    console.warn('[chatbot] link tracking failed, sending the original text:', error);
+  }
   const options = step.options ?? [];
+  const done = async (result: { success: boolean; whatsappMessageId?: string }) => {
+    if (result.success) await setLinksMessageId(linkIds, result.whatsappMessageId).catch(() => {});
+    return result.success;
+  };
+
+  if (step.type === 'link') {
+    const label = clip(step.linkLabel?.trim() || 'Open link', LIMITS.linkLabel);
+    let url = step.linkUrl ?? '';
+    try {
+      const link = await createTrackedLink(tracking, url);
+      linkIds.push(link.id);
+      url = link.url;
+    } catch (error) {
+      console.warn('[chatbot] link tracking failed, sending the original link:', error);
+    }
+    const result = await sendWhatsAppMessage({
+      ...ctx,
+      type: 'interactive',
+      content: text,
+      interactiveButtons: [label],
+      interactive: {
+        type: 'cta_url',
+        body: { text },
+        action: { name: 'cta_url', parameters: { display_text: label, url } },
+      },
+    });
+    return done(result);
+  }
 
   if (step.type === 'buttons') {
     const result = await sendWhatsAppMessage({
@@ -118,7 +165,7 @@ async function sendStep(ctx: InboundContext, step: ChatbotStep): Promise<boolean
         },
       },
     });
-    return result.success;
+    return done(result);
   }
 
   if (step.type === 'list') {
@@ -144,7 +191,7 @@ async function sendStep(ctx: InboundContext, step: ChatbotStep): Promise<boolean
         },
       },
     });
-    return result.success;
+    return done(result);
   }
 
   if (step.type === 'flow') {
@@ -185,7 +232,7 @@ async function sendStep(ctx: InboundContext, step: ChatbotStep): Promise<boolean
 
   // message, question, handover: plain text
   const result = await sendWhatsAppMessage({ ...ctx, type: 'text', content: text });
-  return result.success;
+  return done(result);
 }
 
 /** Send steps starting at stepId until one waits for a reply, hands over, or the chat ends. */
@@ -194,7 +241,7 @@ async function runFrom(ctx: InboundContext, bot: ChatbotRow, sessionId: string, 
   let current = stepId ? steps.find(s => s.id === stepId) : undefined;
 
   for (let i = 0; current && i < MAX_CHAIN; i++) {
-    const sent = await sendStep(ctx, current);
+    const sent = await sendStep(ctx, current, bot);
     if (!sent) {
       // e.g. outside the 24h window: stop instead of looping on errors.
       await prisma.chatbotSession.update({ where: { id: sessionId }, data: { status: 'ENDED' } });

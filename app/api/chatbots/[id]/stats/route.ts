@@ -4,6 +4,7 @@ export const runtime = 'nodejs';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { storeFromRequest } from '@/lib/chatbot/api';
+import { linkTotals } from '@/lib/links/tracking';
 
 /** Report: per step, how often it was sent, answered, timed out, and how many chats wait on it now. */
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -34,8 +35,13 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     steps[w.currentStepId].waiting = w._count._all;
   }
 
+  const totals: Record<string, { clicks: number; orders: number; revenue: number }> = await linkTotals(store.storeId, 'chatbot', [id]).catch(() => ({}));
+  const links = totals[id];
   return NextResponse.json({
     success: true,
+    linkClicks: links?.clicks ?? 0,
+    orders: links?.orders ?? 0,
+    revenue: links?.revenue ?? 0,
     started: bot.totalStarted,
     completed: bot.totalCompleted,
     handedOver: statuses.find(s => s.status === 'PAUSED')?._count._all ?? 0,

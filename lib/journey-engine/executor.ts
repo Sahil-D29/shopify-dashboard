@@ -312,6 +312,7 @@ async function executeActionNode(
         components: config.components || [],
         storeId: journey.storeId,
         input,
+        tracking: { source: 'journey', sourceId: journey.id, sourceName: journey.name, stepId: node.id, refId: enrollment.id },
         context: { ...enrollment.context, customer: { ...(enrollment.context.customer as object ?? {}), phone: enrollment.customerPhone, email: enrollment.customerEmail } },
       });
       if (!messageResult.success) {

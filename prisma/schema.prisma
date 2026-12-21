@@ -1973,3 +1973,36 @@ model ChatbotStepStat {
   @@unique([chatbotId, stepId])
   @@map("chatbot_step_stats")
 }
+
+/// Short app.dorza.io/l/<code> links put into WhatsApp messages (campaigns, journeys,
+/// chatbots). A click is counted, then the customer is sent to the destination with
+/// UTM tags + dza_ref=<code>, so a later Shopify order can be attributed to it.
+model TrackedLink {
+  id               String    @id @default(uuid())
+  code             String    @unique
+  storeId          String
+  source           String // campaign | journey | chatbot
+  sourceId         String // campaign / journey / chatbot id
+  sourceName       String    @default("")
+  stepId           String? // journey node / chatbot step
+  refId            String? // journey enrollment id
+  phone            String?
+  contactId        String?
+  messageId        String? // WhatsApp message id it was sent in
+  destination      String
+  clickTracked     Boolean   @default(true) // false when only UTM-tagged (template URL button suffix)
+  clickCount       Int       @default(0)
+  firstClickedAt   DateTime?
+  lastClickedAt    DateTime?
+  convertedAt      DateTime?
+  convertedOrderId String?
+  convertedAmount  Float?
+  currency         String?
+  createdAt        DateTime  @default(now())
+
+  @@index([storeId, source, sourceId])
+  @@index([storeId, phone])
+  @@index([storeId, convertedOrderId])
+  @@index([messageId])
+  @@map("tracked_links")
+}

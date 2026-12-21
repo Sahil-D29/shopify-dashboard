@@ -62,6 +62,8 @@ function changeType(step: ChatbotStep, type: ChatbotStepType): ChatbotStep {
   switch (type) {
     case 'message':
       return { ...base, next };
+    case 'link':
+      return { ...base, next, linkUrl: step.linkUrl || 'https://', linkLabel: step.linkLabel || 'Shop now' };
     case 'question':
       return { ...base, next, saveAs: step.saveAs || '', ...timeout };
     case 'flow':
@@ -181,6 +183,32 @@ export function StepEditor({
           </>
         )}
 
+        {step.type === 'link' && (
+          <>
+            <div className="grid gap-1">
+              <Label className="text-xs text-gray-600">Link (opens when the button is tapped)</Label>
+              <Input
+                value={step.linkUrl ?? ''}
+                onChange={e => onChange({ ...step, linkUrl: e.target.value })}
+                placeholder="https://yourstore.com/products/..."
+              />
+            </div>
+            <div className="grid gap-1">
+              <Label className="text-xs text-gray-600">Button label (max {LIMITS.linkLabel})</Label>
+              <Input
+                value={step.linkLabel ?? ''}
+                maxLength={LIMITS.linkLabel}
+                onChange={e => onChange({ ...step, linkLabel: e.target.value })}
+                placeholder="Shop now"
+              />
+            </div>
+            <p className="rounded-md bg-indigo-50 p-2 text-xs text-indigo-800">
+              Taps are counted, and the link gets UTM tags so orders placed after tapping it show as Chatbot revenue.
+              Links typed into any message text are tracked the same way.
+            </p>
+          </>
+        )}
+
         {step.type === 'list' && (
           <div className="grid gap-1">
             <Label className="text-xs text-gray-600">List button label</Label>
@@ -239,7 +267,7 @@ export function StepEditor({
           </div>
         )}
 
-        {(step.type === 'message' || step.type === 'question' || step.type === 'flow') && (
+        {(step.type === 'message' || step.type === 'link' || step.type === 'question' || step.type === 'flow') && (
           <div className="grid gap-1">
             <Label className="text-xs text-gray-600">{nextLabel}</Label>
             <NextSelect value={step.next} steps={steps} selfId={step.id} onChange={next => onChange({ ...step, next })} />

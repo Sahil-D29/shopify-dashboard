@@ -28,6 +28,19 @@ const ZERO_OVERVIEW = {
   },
 };
 
+/** Orders credited to journeys and chatbots through tracked links (campaign ones are in campaign logs). */
+async function otherLinkConversions(storeId: string) {
+  const rows = await prisma.trackedLink.groupBy({
+    by: ['source'],
+    where: { storeId, source: { in: ['journey', 'chatbot'] }, convertedOrderId: { not: null } },
+    _sum: { convertedAmount: true },
+    _count: { _all: true },
+  }).catch(() => []);
+  const bySource: Record<string, { orders: number; revenue: number }> = {};
+  for (const r of rows) bySource[r.source] = { orders: r._count._all, revenue: r._sum.convertedAmount ?? 0 };
+  return bySource;
+}
+
 export async function GET(request: NextRequest) {
   try {
     let storeId = await getCurrentStoreId(request);
@@ -141,7 +154,15 @@ export async function GET(request: NextRequest) {
     const outbound = messageStats.find(m => m.direction === 'OUTBOUND')?._count ?? 0;
     const totalMessages = inbound + outbound;
 
+    const other = await otherLinkConversions(storeId);
     return NextResponse.json({
+      attributed: {
+        revenue: totalRevenue + (other.journey?.revenue ?? 0) + (other.chatbot?.revenue ?? 0),
+        orders: totalConverted + (other.journey?.orders ?? 0) + (other.chatbot?.orders ?? 0),
+        campaigns: { orders: totalConverted, revenue: totalRevenue },
+        journeys: other.journey ?? { orders: 0, revenue: 0 },
+        chatbots: other.chatbot ?? { orders: 0, revenue: 0 },
+      },
       campaigns: {
         total: campaigns.length,
         active: activeCampaigns,

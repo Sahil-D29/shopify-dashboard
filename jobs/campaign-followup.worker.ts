@@ -154,7 +154,7 @@ export async function runFollowUpWorkerStep(): Promise<ProcessingResult> {
 
     for (const step of followUpSteps) {
       const stepResult = await processFollowUpStep(step as unknown as FollowUpStep & {
-        campaign: { id: string; storeId: string; store: { id: string; shopifyDomain: string | null; accessToken: string | null } };
+        campaign: { id: string; name?: string; storeId: string; store: { id: string; shopifyDomain: string | null; accessToken: string | null } };
       });
 
       result.processed++;
@@ -178,7 +178,7 @@ export async function runFollowUpWorkerStep(): Promise<ProcessingResult> {
  * Process a single follow-up step: find eligible logs and send follow-up messages.
  */
 async function processFollowUpStep(step: FollowUpStep & {
-  campaign: { id: string; storeId: string; store: { id: string; shopifyDomain: string | null; accessToken: string | null } };
+  campaign: { id: string; name?: string; storeId: string; store: { id: string; shopifyDomain: string | null; accessToken: string | null } };
 }): Promise<{ sent: number; freeForm: number; template: number; skipped: number; failed: number }> {
   const stats = { sent: 0, freeForm: 0, template: 0, skipped: 0, failed: 0 };
 
@@ -234,6 +234,7 @@ async function processFollowUpStep(step: FollowUpStep & {
           forceTemplate: !step.useSmartWindow,
           templateInput: { ...campaignTemplateInput(step.campaign), templateId: undefined, mediaUrl: (step as any).mediaUrl ?? (step.campaign as any).whatsappConfig?.mediaUrl },
           context: { customer: contact },
+          tracking: { source: 'campaign', sourceId: step.campaign.id, sourceName: step.campaign.name, stepId: step.id },
         });
 
         // Mark original log as follow-up sent

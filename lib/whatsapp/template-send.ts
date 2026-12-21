@@ -1,4 +1,5 @@
 import { resolveWhatsAppConfig, META_GRAPH_API_VERSION } from '@/lib/config/whatsapp-config-resolver';
+import { setLinksMessageId, trackTemplatePayload, type LinkTracking } from '@/lib/links/tracking';
 import { graphUrl } from './graph';
 import { normalizePhone, isValidPhone } from './normalize-phone';
 import { issue, providerIssue, SendValidationError, configurationIssue } from './issues';
@@ -111,11 +112,28 @@ export function getDisplayTemplateDefinitions(storeId: string): Promise<MetaTemp
   return definitions;
 }
 
-export async function sendTemplate(storeId: string, phone: string, input: TemplateInput, context = {}, definition?: MetaTemplateDefinition) {
+export async function sendTemplate(
+  storeId: string,
+  phone: string,
+  input: TemplateInput,
+  context = {},
+  definition?: MetaTemplateDefinition,
+  /** Track links in this message (clicks + purchase attribution). */
+  tracking?: Omit<LinkTracking, 'storeId' | 'phone'>,
+) {
   const formattedPhone = normalizePhone(phone);
   if (!/^[1-9]\d{7,14}$/.test(formattedPhone) || !isValidPhone(formattedPhone)) throw new SendValidationError([issue('INVALID_PHONE', 'Provide a valid recipient WhatsApp number with country code.', 'phone')]);
   const resolvedDefinition = definition ?? await resolveTemplate(storeId, input);
   const template = buildTemplatePayload(resolvedDefinition, withRuntimeComponentMappings(resolvedDefinition, input, context), context);
+  let linkIds: string[] = [];
+  if (tracking) {
+    try {
+      const buttons = (resolvedDefinition.components ?? []).find((c: { type?: string }) => String(c.type).toUpperCase() === 'BUTTONS') as { buttons?: Array<{ type?: string; url?: string }> } | undefined;
+      linkIds = await trackTemplatePayload(template as never, buttons?.buttons ?? [], { ...tracking, storeId, phone: formattedPhone });
+    } catch (error) {
+      console.warn('[template-send] link tracking failed, sending untracked:', error);
+    }
+  }
   const resolved = await resolveWhatsAppConfig(storeId);
   if (!resolved.valid) throw new SendValidationError([configurationIssue(resolved)]);
   const { config } = resolved;
@@ -128,5 +146,6 @@ export async function sendTemplate(storeId: string, phone: string, input: Templa
   const result = await response.json();
   if (!response.ok || result.error) throw new SendValidationError([providerIssue(result.error)]);
   if (!result.messages?.[0]?.id) throw new SendValidationError([providerIssue(undefined)]);
+  await setLinksMessageId(linkIds, result.messages[0].id as string).catch(() => {});
   return { success: true, messageId: result.messages[0].id as string, phoneNumber: formattedPhone, template, definition: resolvedDefinition };
 }
