@@ -352,7 +352,7 @@ export default function CampaignDetailPage() {
                 <span className={`px-3 py-1 rounded-full text-xs font-semibold ${
                   campaign.status === 'RUNNING' ? 'bg-green-100 text-green-800' :
                   campaign.status === 'COMPLETED' ? 'bg-gray-100 text-gray-800' :
-                  campaign.status === 'SCHEDULED' ? 'bg-blue-100 text-blue-800' :
+                  campaign.status === 'SCHEDULED' ? 'bg-blue-100 text-blue-800' : (campaign.status as string) === 'FAILED' ? 'bg-red-100 text-red-800' :
                   'bg-yellow-100 text-yellow-800'
                 }`}>
                   {campaign.status}

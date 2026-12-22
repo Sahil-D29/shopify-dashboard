@@ -187,8 +187,8 @@ export function MobilePreview({ template, variableValues, mediaUrl }: MobilePrev
       <div className="relative w-[280px]">
         {/* Outer phone frame - premium dark bezel with depth and inner shadow */}
         <div className="relative rounded-[28px] border-[12px] border-[#1a1a1a] bg-[#1a1a1a] shadow-[0_20px_60px_-15px_rgba(0,0,0,0.5),inset_0_0_0_1px_rgba(255,255,255,0.1)]">
-          {/* Inner screen area with proper aspect ratio (tall, modern phone ~9:19.5) */}
-          <div className="relative w-full overflow-hidden rounded-[16px]" style={{ aspectRatio: '9/19.5', minHeight: '520px', backgroundColor: chatBg }}>
+          {/* Inner screen: grows with the message, so the buttons are never cut off */}
+          <div className="relative w-full overflow-hidden rounded-[16px]" style={{ minHeight: '520px', backgroundColor: chatBg }}>
             {/* Notch/Dynamic Island area */}
             <div className="relative h-[32px] bg-[#1a1a1a]">
               <div className="absolute left-1/2 top-[6px] h-[5px] w-[140px] -translate-x-1/2 rounded-full bg-[#2a2a2a]" />
