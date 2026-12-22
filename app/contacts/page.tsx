@@ -67,6 +67,7 @@ export default function ContactsPage() {
 
   const searchTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isMountedRef = useRef(true);
+  const latestLoad = useRef(0);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -76,6 +77,9 @@ export default function ContactsPage() {
   }, []);
 
   const loadContacts = useCallback(async () => {
+    // Only the newest request may update the page; a slower older one has the wrong filters.
+    const load = ++latestLoad.current;
+    const isCurrent = () => isMountedRef.current && load === latestLoad.current;
     try {
       setLoading(true);
       const params = new URLSearchParams();
@@ -94,7 +98,7 @@ export default function ContactsPage() {
       if (!res.ok) throw new Error('Failed to load contacts');
 
       const data = await res.json();
-      if (!isMountedRef.current) return;
+      if (!isCurrent()) return;
 
       setContacts(data.contacts || []);
       setTotalCount(data.pagination?.total || data.total || 0);
@@ -103,12 +107,12 @@ export default function ContactsPage() {
       }
     } catch (error) {
       console.error('Failed to load contacts:', error);
-      if (isMountedRef.current) {
+      if (isCurrent()) {
         setContacts([]);
         setTotalCount(0);
       }
     } finally {
-      if (isMountedRef.current) {
+      if (isCurrent()) {
         setLoading(false);
       }
     }
