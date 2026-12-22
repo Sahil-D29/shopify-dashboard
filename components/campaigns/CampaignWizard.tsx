@@ -335,8 +335,10 @@ export default function CampaignWizard({ campaignId, onComplete }: CampaignWizar
   const [audienceError, setAudienceError] = useState<string | null>(null);
   const segmentKey = campaignData.segmentIds.join(',');
 
+  // Counting a big store can take half a minute, so start once the audience step is done.
+  const audienceChosen = currentStep > 2;
   useEffect(() => {
-    if (currentStep !== 5 || !segmentKey) return;
+    if (!audienceChosen || !segmentKey) return;
     let cancelled = false;
     setAudience(null);
     setAudienceError(null);
@@ -352,7 +354,7 @@ export default function CampaignWizard({ campaignId, onComplete }: CampaignWizar
       })
       .catch(error => { if (!cancelled) setAudienceError(getErrorMessage(error, 'Could not count the audience')); });
     return () => { cancelled = true; };
-  }, [currentStep, segmentKey]);
+  }, [audienceChosen, segmentKey]);
 
   const handleLaunch = async () => {
     if (launchingRef.current) return;
