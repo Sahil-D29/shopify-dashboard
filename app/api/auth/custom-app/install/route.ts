@@ -4,14 +4,16 @@ export const runtime = 'nodejs';
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { getBaseUrl } from '@/lib/utils/getBaseUrl';
-import { customerSyncApp, SYNC_SCOPES, verifyShopifyQuery } from '@/lib/shopify/customer-sync';
+import { customerSyncAppForShop, SYNC_SCOPES, verifyShopifyQuery } from '@/lib/shopify/customer-sync';
 
-/** App URL of the customer sync custom app: Shopify opens this from the install link. */
+/** App URL of every store's customer sync app: Shopify opens this from the install link. */
 export async function GET(request: NextRequest) {
-  const app = customerSyncApp();
-  if (!app) return NextResponse.json({ error: 'Customer sync app is not configured' }, { status: 503 });
   const { searchParams } = request.nextUrl;
-  if (searchParams.get('shop') !== app.shop || !verifyShopifyQuery(searchParams, app.clientSecret)) {
+  const app = await customerSyncAppForShop(searchParams.get('shop'));
+  if (!app) {
+    return NextResponse.json({ error: 'Save this app in DorZa under Settings > Shop first, then open the install link again' }, { status: 400 });
+  }
+  if (!verifyShopifyQuery(searchParams, app.clientSecret)) {
     return NextResponse.json({ error: 'Open this page from the Shopify install link' }, { status: 400 });
   }
   const baseUrl = getBaseUrl();

@@ -1,8 +1,8 @@
 /**
  * Copies a store's Shopify customers into Contacts and keeps them up to date.
  *
- * Uses its own Partner custom app (SHOPIFY_SYNC_*), because an app created inside a store's
- * admin can't read customer names, phones or emails on the Basic plan.
+ * Each store uses its own Partner custom app, saved in Settings > Shop, because an app created
+ * inside a store's admin can't read customer names, phones or emails on the Basic plan.
  *
  * Each automation tick reads customers ordered by updated_at from where the last one stopped,
  * so the same code does the first import and the ongoing updates.
@@ -21,11 +21,38 @@ const EMAIL_TAG = 'shopify-email-subscribed';
 
 export const SYNC_SCOPES = 'read_customers,read_orders';
 
-export function customerSyncApp() {
-  const clientId = process.env.SHOPIFY_SYNC_CLIENT_ID;
-  const clientSecret = process.env.SHOPIFY_SYNC_CLIENT_SECRET;
-  const shop = process.env.SHOPIFY_SYNC_SHOP;
-  return clientId && clientSecret && shop ? { clientId, clientSecret, shop } : null;
+export interface CustomerSyncApp {
+  storeId: string;
+  shop: string;
+  clientId: string;
+  clientSecret: string;
+}
+
+/** The custom app saved for a Shopify domain, or null when that store has none. */
+export async function customerSyncAppForShop(shop: string | null): Promise<CustomerSyncApp | null> {
+  if (!shop || !/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/i.test(shop)) return null;
+  const sync = await prisma.shopifyCustomerSync.findFirst({
+    where: { store: { shopifyDomain: shop, isActive: true } },
+    select: { storeId: true, clientId: true, clientSecret: true },
+  });
+  return sync && { storeId: sync.storeId, shop, clientId: sync.clientId, clientSecret: decrypt(sync.clientSecret) };
+}
+
+/** Saves a store's app details. The secret may be left out to keep the one already saved. */
+export async function saveCustomerSyncApp(storeId: string, clientId: string, clientSecret: string) {
+  const current = await prisma.shopifyCustomerSync.findUnique({ where: { storeId }, select: { clientId: true } });
+  const sameApp = current?.clientId === clientId;
+  if (!clientSecret) {
+    if (!sameApp) throw new Error('Client secret is required');
+    return;
+  }
+  const secret = encrypt(clientSecret);
+  await prisma.shopifyCustomerSync.upsert({
+    where: { storeId },
+    create: { storeId, clientId, clientSecret: secret },
+    // A token belongs to the app that issued it, so a different app has to be installed again.
+    update: { clientId, clientSecret: secret, ...(sameApp ? {} : { accessToken: null, status: 'SAVED', lastError: null }) },
+  });
 }
 
 /** Checks the hmac Shopify adds to install and callback URLs. */
@@ -164,9 +191,7 @@ async function saveCustomers(storeId: string, nodes: ShopifyCustomerNode[]) {
 }
 
 /** Exchanges the install code, checks customer details are readable, and saves the connection. */
-export async function connectCustomerSync(storeId: string, code: string) {
-  const app = customerSyncApp();
-  if (!app) throw new Error('Customer sync app is not configured');
+export async function connectCustomerSync(app: CustomerSyncApp, code: string) {
   const response = await fetch(`https://${app.shop}/admin/oauth/access_token`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -177,14 +202,16 @@ export async function connectCustomerSync(storeId: string, code: string) {
 
   // Read-only check on a few customers. The import itself waits for "Sync Shopify".
   const sample = (await fetchCustomers(app.shop, json.access_token, { first: 50 })).nodes;
-  const accessToken = encrypt(json.access_token);
-  await prisma.shopifyCustomerSync.upsert({
-    where: { storeId },
-    create: { storeId, shop: app.shop, accessToken },
-    // Reconnecting an import that was already running picks up where it stopped.
-    update: { shop: app.shop, accessToken, lastError: null },
+  const { status } = await prisma.shopifyCustomerSync.findUniqueOrThrow({ where: { storeId: app.storeId }, select: { status: true } });
+  await prisma.shopifyCustomerSync.update({
+    where: { storeId: app.storeId },
+    data: {
+      accessToken: encrypt(json.access_token),
+      lastError: null,
+      // Reconnecting an import that was already running picks up where it stopped.
+      status: status === 'SAVED' || status === 'CONNECTED' ? 'CONNECTED' : 'ACTIVE',
+    },
   });
-  await prisma.shopifyCustomerSync.updateMany({ where: { storeId, status: 'ERROR' }, data: { status: 'ACTIVE' } });
   return {
     checked: sample.length,
     withName: sample.filter(node => node.firstName || node.lastName).length,
@@ -196,20 +223,22 @@ export async function connectCustomerSync(storeId: string, code: string) {
 /** Starts (or resumes) the import. Returns null when this store has no customer sync connection. */
 export async function startCustomerSync(storeId: string) {
   const sync = await prisma.shopifyCustomerSync.findUnique({ where: { storeId } });
-  if (!sync) return null;
+  if (!sync?.accessToken) return null;
   return prisma.shopifyCustomerSync.update({ where: { storeId }, data: { status: 'ACTIVE', lastError: null } });
 }
 
 /** Scheduler step: reads the next pages for every active connection. */
 export async function runCustomerSyncTick() {
-  if (!customerSyncApp()) return;
-  const syncs = await prisma.shopifyCustomerSync.findMany({ where: { status: 'ACTIVE' } });
+  const syncs = await prisma.shopifyCustomerSync.findMany({
+    where: { status: 'ACTIVE', accessToken: { not: null }, store: { isActive: true } },
+    include: { store: { select: { shopifyDomain: true } } },
+  });
   for (const sync of syncs) {
     let { since, cursor, maxUpdatedAt, initialDoneAt } = sync;
     try {
-      const token = decrypt(sync.accessToken);
+      const token = decrypt(sync.accessToken!);
       for (let page = 0; page < PAGES_PER_TICK; page++) {
-        const { nodes, pageInfo } = await fetchCustomers(sync.shop, token, {
+        const { nodes, pageInfo } = await fetchCustomers(sync.store.shopifyDomain, token, {
           first: PAGE_SIZE,
           after: cursor,
           query: since ? `updated_at:>='${since.toISOString()}'` : null,

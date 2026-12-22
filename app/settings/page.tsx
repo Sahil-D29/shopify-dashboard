@@ -17,6 +17,7 @@ import {
 import { launchWhatsAppEmbeddedSignup } from '@/lib/whatsapp/embedded-signup-client';
 import { CustomEventsManager } from '@/components/settings/CustomEventsManager';
 import { ApiKeysManager } from '@/components/settings/ApiKeysManager';
+import { CustomerSyncSettings } from '@/components/settings/CustomerSyncSettings';
 import { StoreConfigManager, ShopifyConfig } from '@/lib/store-config';
 import { getWindowStorage } from '@/lib/window-storage';
 import { useTenant } from '@/lib/tenant/tenant-context';
@@ -1253,6 +1254,8 @@ function SettingsContent() {
               </div>
             </div>
           )}
+
+          {activeSection === 'shop' && currentStore?.id && <CustomerSyncSettings key={currentStore.id} storeId={currentStore.id} />}
 
           {/* WhatsApp Section */}
           {activeSection === 'wa' && (

@@ -2,8 +2,7 @@ export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/prisma';
-import { connectCustomerSync, customerSyncApp, verifyShopifyQuery } from '@/lib/shopify/customer-sync';
+import { connectCustomerSync, customerSyncAppForShop, verifyShopifyQuery } from '@/lib/shopify/customer-sync';
 
 const page = (title: string, body: string, status = 200) =>
   new NextResponse(
@@ -14,22 +13,20 @@ const page = (title: string, body: string, status = 200) =>
   );
 
 export async function GET(request: NextRequest) {
-  const app = customerSyncApp();
-  if (!app) return page('Not set up yet', 'The customer sync app is not configured on the server.', 503);
   const { searchParams } = request.nextUrl;
+  const app = await customerSyncAppForShop(searchParams.get('shop'));
+  if (!app) return page('Not set up yet', 'Save this app in DorZa under Settings > Shop first.', 400);
   const code = searchParams.get('code');
   const state = searchParams.get('state');
   if (
     !code || !state || state !== request.cookies.get('shopify_sync_state')?.value ||
-    searchParams.get('shop') !== app.shop || !verifyShopifyQuery(searchParams, app.clientSecret)
+    !verifyShopifyQuery(searchParams, app.clientSecret)
   ) {
     return page('Could not verify this request', 'Please open the Shopify install link again.', 400);
   }
   try {
-    const store = await prisma.store.findUnique({ where: { shopifyDomain: app.shop }, select: { id: true } });
-    if (!store) return page('Store not found', 'This Shopify store is not in DorZa yet.', 404);
-    const check = await connectCustomerSync(store.id, code);
-    console.log('[customer-sync] connected', { storeId: store.id, ...check });
+    const check = await connectCustomerSync(app, code);
+    console.log('[customer-sync] connected', { storeId: app.storeId, ...check });
     return page(
       'Shopify customers connected',
       `Checked ${check.checked} customers: ${check.withName} have a name, ${check.withPhone} a phone number and ${check.withEmail} an email. ` +

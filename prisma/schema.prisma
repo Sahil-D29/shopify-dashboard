@@ -2013,9 +2013,11 @@ model TrackedLink {
 model ShopifyCustomerSync {
   id            String    @id @default(uuid())
   storeId       String    @unique
-  shop          String
-  accessToken   String // encrypted
-  status        String    @default("CONNECTED") // CONNECTED (not started) | ACTIVE | ERROR
+  // This store's own Partner custom app, entered in Settings > Shop.
+  clientId      String
+  clientSecret  String // encrypted
+  accessToken   String? // encrypted, set once the app is installed
+  status        String    @default("SAVED") // SAVED (not installed) | CONNECTED (not started) | ACTIVE | ERROR
   // Paging: `since` is the updated_at lower bound, `cursor` the position inside that query,
   // `maxUpdatedAt` the newest customer seen, which becomes `since` once the last page is done.
   since         DateTime?

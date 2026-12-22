@@ -6,7 +6,7 @@ import { prisma } from '@/lib/prisma';
 import { getCurrentStoreId } from '@/lib/tenant/api-helpers';
 import { getUserContext } from '@/lib/user-context';
 import { getShopifyClientAsync } from '@/lib/shopify/api-helper';
-import { customerSyncApp, startCustomerSync } from '@/lib/shopify/customer-sync';
+import { startCustomerSync } from '@/lib/shopify/customer-sync';
 
 function normalizePhone(phone: string): string {
   const digits = phone.replace(/[^\d+]/g, '');
@@ -39,16 +39,14 @@ export async function POST(request: NextRequest) {
     }
 
     // Stores with the customer sync app import in the background and then stay up to date.
-    if (customerSyncApp()) {
-      const sync = await startCustomerSync(storeId);
-      if (sync) {
-        return NextResponse.json({
-          started: true,
-          message: sync.initialDoneAt
-            ? 'Shopify customers are already syncing automatically.'
-            : 'Import started. Customers will appear here over the next few minutes, then stay up to date automatically.',
-        });
-      }
+    const sync = await startCustomerSync(storeId);
+    if (sync) {
+      return NextResponse.json({
+        started: true,
+        message: sync.initialDoneAt
+          ? 'Shopify customers are already syncing automatically.'
+          : 'Import started. Customers will appear here over the next few minutes, then stay up to date automatically.',
+      });
     }
 
     const body = await request.json().catch(() => ({}));
