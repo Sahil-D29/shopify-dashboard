@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { cn } from '@/lib/utils';
+import { contactSources } from '@/lib/contacts/sources';
 import { PageContainer } from '@/components/layout/PageLayout';
 
 interface ContactEvent {
@@ -51,7 +52,8 @@ interface ContactDetail {
   email?: string;
   tags: string[];
   source: string;
-  optInStatus: 'OPTED_IN' | 'OPTED_OUT' | 'PENDING';
+  shopifyCustomerId?: string | null;
+  optInStatus: 'OPTED_IN' | 'OPTED_OUT' | 'PENDING' | 'NOT_SET';
   customFields: Record<string, string>;
   lastMessageAt?: string | null;
   createdAt: string;
@@ -74,25 +76,19 @@ const sourceColors: Record<string, string> = {
   WEBHOOK: 'bg-sky-50 text-sky-700 border-sky-200',
 };
 
-function webhookSourceNames(metadata?: Record<string, unknown> | null): string[] {
-  const sources = metadata?.webhookSources;
-  if (!sources || typeof sources !== 'object' || Array.isArray(sources)) return [];
-  return Object.values(sources as Record<string, unknown>)
-    .map(source => source && typeof source === 'object' && !Array.isArray(source) ? (source as Record<string, unknown>).name : null)
-    .filter((name): name is string => typeof name === 'string' && Boolean(name));
-}
-
 
 const optInColors: Record<string, string> = {
   OPTED_IN: 'bg-green-50 text-green-700 border-green-200',
   OPTED_OUT: 'bg-red-50 text-red-700 border-red-200',
   PENDING: 'bg-yellow-50 text-yellow-700 border-yellow-200',
+  NOT_SET: 'bg-gray-50 text-gray-600 border-gray-200',
 };
 
 const optInLabels: Record<string, string> = {
   OPTED_IN: 'Opted In',
   OPTED_OUT: 'Opted Out',
   PENDING: 'Pending',
+  NOT_SET: 'Not set',
 };
 
 export default function ContactDetailPage() {
@@ -291,11 +287,8 @@ export default function ContactDetailPage() {
                 )}
               </div>
               <div className="flex items-center gap-2 mt-2">
-                <Badge variant="outline" className={cn('text-xs', sourceColors[contact.source])}>
-                  {contact.source === 'WEBHOOK' ? 'Webhook' : contact.source}
-                </Badge>
-                {webhookSourceNames(contact.metadata).map(name => (
-                  <Badge key={name} variant="outline" className="border-sky-200 bg-sky-50 text-xs text-sky-700">{name}</Badge>
+                {contactSources(contact).map(({ kind, label }) => (
+                  <Badge key={label} variant="outline" className={cn('text-xs', sourceColors[kind])}>{label}</Badge>
                 ))}
                 <Badge variant="outline" className={cn('text-xs', optInColors[contact.optInStatus])}>
                   {optInLabels[contact.optInStatus]}

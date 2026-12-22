@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { format } from 'date-fns';
 import { cn } from '@/lib/utils';
+import { contactSources } from '@/lib/contacts/sources';
 
 export interface Contact {
   id: string;
@@ -16,9 +17,11 @@ export interface Contact {
   email?: string;
   tags: string[];
   source: string;
-  optInStatus: 'OPTED_IN' | 'OPTED_OUT' | 'PENDING';
+  shopifyCustomerId?: string | null;
+  optInStatus: 'OPTED_IN' | 'OPTED_OUT' | 'PENDING' | 'NOT_SET';
   lastMessageAt?: string | null;
   createdAt: string;
+  customFields?: Record<string, unknown> | null;
   metadata?: Record<string, unknown> | null;
 }
 
@@ -44,24 +47,18 @@ const sourceColors: Record<string, string> = {
   WEBHOOK: 'bg-sky-50 text-sky-700 border-sky-200',
 };
 
-function webhookSourceNames(contact: Contact): string[] {
-  const sources = contact.metadata?.webhookSources;
-  if (!sources || typeof sources !== 'object' || Array.isArray(sources)) return [];
-  return Object.values(sources as Record<string, unknown>)
-    .map(source => source && typeof source === 'object' && !Array.isArray(source) ? (source as Record<string, unknown>).name : null)
-    .filter((name): name is string => typeof name === 'string' && Boolean(name));
-}
-
 const optInColors: Record<string, string> = {
   OPTED_IN: 'bg-green-50 text-green-700 border-green-200',
   OPTED_OUT: 'bg-red-50 text-red-700 border-red-200',
   PENDING: 'bg-yellow-50 text-yellow-700 border-yellow-200',
+  NOT_SET: 'bg-gray-50 text-gray-600 border-gray-200',
 };
 
 const optInLabels: Record<string, string> = {
   OPTED_IN: 'Opted In',
   OPTED_OUT: 'Opted Out',
   PENDING: 'Pending',
+  NOT_SET: 'Not set',
 };
 
 export default function ContactsTable({
@@ -128,12 +125,9 @@ export default function ContactsTable({
                     <p className="mt-2 break-words [overflow-wrap:anywhere] text-xs text-gray-600">{contact.email}</p>
                   ) : null}
                   <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                    <Badge variant="outline" className={cn('text-xs', sourceColors[contact.source])}>
-                      {contact.source === 'WEBHOOK' ? 'Webhook' : contact.source}
-                    </Badge>
-                    {webhookSourceNames(contact).map(name => (
-                      <Badge key={name} variant="outline" className="border-sky-200 bg-sky-50 text-xs text-sky-700">{name}</Badge>
-                    ))}
+                    {contactSources(contact).map(({ kind, label }) => (
+                  <Badge key={label} variant="outline" className={cn('text-xs', sourceColors[kind])}>{label}</Badge>
+                ))}
                     {contact.tags.slice(0, 2).map(tag => (
                       <Badge key={tag} variant="outline" className="max-w-full truncate bg-blue-50 text-xs text-blue-700">
                         {tag}
@@ -247,15 +241,11 @@ export default function ContactsTable({
                 </div>
               </TableCell>
               <TableCell onClick={() => handleRowClick(contact.id)}>
-                <Badge
-                  variant="outline"
-                  className={cn('text-xs', sourceColors[contact.source])}
-                >
-                  {contact.source === 'WEBHOOK' ? 'Webhook' : contact.source}
-                </Badge>
-                {webhookSourceNames(contact).map(name => (
-                  <Badge key={name} variant="outline" className="ml-1 border-sky-200 bg-sky-50 text-xs text-sky-700">{name}</Badge>
-                ))}
+                <div className="flex flex-wrap gap-1">
+                  {contactSources(contact).map(({ kind, label }) => (
+                    <Badge key={label} variant="outline" className={cn('text-xs', sourceColors[kind])}>{label}</Badge>
+                  ))}
+                </div>
               </TableCell>
               <TableCell onClick={() => handleRowClick(contact.id)}>
                 <Badge

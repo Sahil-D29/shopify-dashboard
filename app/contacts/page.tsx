@@ -438,6 +438,7 @@ export default function ContactsPage() {
               <option value="OPTED_IN">Opted In</option>
               <option value="OPTED_OUT">Opted Out</option>
               <option value="PENDING">Pending</option>
+              <option value="NOT_SET">Not set</option>
             </select>
           </div>
         </div>

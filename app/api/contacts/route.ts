@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getCurrentStoreId } from '@/lib/tenant/api-helpers';
 import { getUserContext } from '@/lib/user-context';
+import { contactSourceWhere } from '@/lib/contacts/source-filter';
 import type { ContactCreatePayload } from '@/lib/types/contact';
 
 function normalizePhone(phone: string): string {
@@ -51,7 +52,8 @@ export async function GET(request: NextRequest) {
     }
 
     if (source) {
-      where.source = source;
+      // AND, because search already uses the top-level OR.
+      where.AND = [contactSourceWhere(source)];
     }
 
     if (optInStatus) {

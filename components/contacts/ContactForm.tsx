@@ -22,7 +22,7 @@ export interface ContactFormData {
   lastName: string;
   email: string;
   tags: string[];
-  optInStatus: 'OPTED_IN' | 'OPTED_OUT' | 'PENDING';
+  optInStatus: 'OPTED_IN' | 'OPTED_OUT' | 'PENDING' | 'NOT_SET';
   source?: 'SHOPIFY' | 'CSV' | 'MANUAL' | 'WHATSAPP';
   customFields: Record<string, string>;
 }
@@ -181,6 +181,7 @@ export default function ContactForm({ contact, onSubmit, onCancel, isEdit = fals
           onChange={e => updateField('optInStatus', e.target.value)}
           className="w-full h-10 px-3 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white"
         >
+          {contact?.optInStatus === 'NOT_SET' && <option value="NOT_SET">Not set</option>}
           <option value="PENDING">Pending</option>
           <option value="OPTED_IN">Opted In</option>
           <option value="OPTED_OUT">Opted Out</option>

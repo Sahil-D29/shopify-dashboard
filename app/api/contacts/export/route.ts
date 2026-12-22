@@ -6,6 +6,8 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { getCurrentStoreId } from '@/lib/tenant/api-helpers';
 import { getUserContext } from '@/lib/user-context';
+import { contactSourceWhere } from '@/lib/contacts/source-filter';
+import { contactSources } from '@/lib/contacts/sources';
 import { toCsv } from '@/lib/contacts/csv';
 import { formatIST } from '@/lib/utils/ist';
 
@@ -46,7 +48,7 @@ async function exportContacts(
     const where: Prisma.ContactWhereInput = { storeId };
     if (filters.ids?.length) where.id = { in: filters.ids };
     if (filters.optInStatus && filters.optInStatus !== 'ALL') where.optInStatus = filters.optInStatus as any;
-    if (filters.source && filters.source !== 'ALL') where.source = filters.source as any;
+    if (filters.source && filters.source !== 'ALL') where.AND = [contactSourceWhere(filters.source)];
     if (filters.tag) where.tags = { array_contains: [filters.tag] };
     if (filters.search) {
       where.OR = [
@@ -77,7 +79,7 @@ async function exportContacts(
         Array.isArray(c.tags) ? (c.tags as string[]).join(';') : '',
         c.optInStatus === 'OPTED_IN' ? 'yes' : c.optInStatus === 'OPTED_OUT' ? 'no' : '',
         c.optInStatus,
-        c.source,
+        contactSources(c).map(s => s.label).join(' + '),
         formatIST(c.createdAt),
         c.optInAt ? formatIST(c.optInAt) : '',
         ...customKeys.map(k => (custom[k] == null ? '' : typeof custom[k] === 'object' ? JSON.stringify(custom[k]) : String(custom[k]))),
