@@ -222,10 +222,13 @@ export default function ContactsPage() {
         credentials: 'include',
         headers: syncHeaders,
       });
-      if (!res.ok) throw new Error('Sync failed');
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(result.error || 'Sync failed');
+      if (result.message) alert(result.message);
       loadContacts();
     } catch (error) {
       console.error('Failed to sync Shopify contacts:', error);
+      alert(`Shopify sync failed: ${error instanceof Error ? error.message : 'please try again'}`);
     } finally {
       setSyncing(false);
     }

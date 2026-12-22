@@ -20,6 +20,7 @@ export async function runAutomationTick() {
       ['journey delays', () => processScheduledExecutions(new Date().toISOString())],
       ['follow-ups', runFollowUpWorkerStep],
       ['chatbot timeouts', async () => { const { processChatbotTimeouts } = await import('@/lib/chatbot/engine'); await processChatbotTimeouts(); }],
+      ['shopify customers', async () => { const { runCustomerSyncTick } = await import('@/lib/shopify/customer-sync'); await runCustomerSyncTick(); }],
     ] as const) {
       try { await run(); } catch (error) { failures.push(name); console.error(`[automation] ${name} failed`, error); }
     }

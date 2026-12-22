@@ -298,6 +298,7 @@ model Store {
   autoReplyRules    AutoReplyRule[]
   whatsappFlows     WhatsAppFlow[]
   chatbots          Chatbot[]
+  customerSync      ShopifyCustomerSync?
   apiKeys           ApiKey[]
   customEventDefs   CustomEventDefinition[]
   emailTemplates    EmailTemplate[]         @relation("StoreEmailTemplates")
@@ -2005,4 +2006,31 @@ model TrackedLink {
   @@index([storeId, convertedOrderId])
   @@index([messageId])
   @@map("tracked_links")
+}
+
+// Read-only Shopify connection used only to copy customers into Contacts. Separate from
+// Store.accessToken because store-created custom apps can't read customer details on Basic.
+model ShopifyCustomerSync {
+  id            String    @id @default(uuid())
+  storeId       String    @unique
+  shop          String
+  accessToken   String // encrypted
+  status        String    @default("CONNECTED") // CONNECTED (not started) | ACTIVE | ERROR
+  // Paging: `since` is the updated_at lower bound, `cursor` the position inside that query,
+  // `maxUpdatedAt` the newest customer seen, which becomes `since` once the last page is done.
+  since         DateTime?
+  cursor        String?
+  maxUpdatedAt  DateTime?
+  initialDoneAt DateTime?
+  created       Int       @default(0)
+  updated       Int       @default(0)
+  skipped       Int       @default(0)
+  lastRunAt     DateTime?
+  lastError     String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  store Store @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  @@map("shopify_customer_syncs")
 }

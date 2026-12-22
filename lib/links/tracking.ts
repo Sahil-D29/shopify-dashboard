@@ -13,7 +13,6 @@
  * suffix: the purchase is still attributed, but clicks without a purchase aren't counted.
  */
 import crypto from 'crypto';
-import { getStoreAccessTokenById } from '@/lib/shopify/expiring-token';
 import { prisma } from '@/lib/prisma';
 import { getBaseUrl } from '@/lib/utils/getBaseUrl';
 import { normalizePhone } from '@/lib/whatsapp/normalize-phone';
@@ -368,6 +367,8 @@ export function orderTagsFor(link: { source: string; sourceName?: string | null 
 
 /** Adds the Dorza tags to the order in Shopify admin (tagsAdd keeps the order's existing tags). */
 async function tagShopifyOrder(storeId: string, orderId: string, link: { source: string; sourceName?: string | null }) {
+  // Loaded here so sending messages doesn't pull in Shopify token handling.
+  const { getStoreAccessTokenById } = await import('@/lib/shopify/expiring-token');
   const auth = await getStoreAccessTokenById(storeId);
   if (!auth) return;
   const version = process.env.SHOPIFY_API_VERSION || '2026-07';
