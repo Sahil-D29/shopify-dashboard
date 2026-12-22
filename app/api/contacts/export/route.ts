@@ -2,11 +2,10 @@ export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
 import { NextRequest, NextResponse } from 'next/server';
-import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { getCurrentStoreId } from '@/lib/tenant/api-helpers';
 import { getUserContext } from '@/lib/user-context';
-import { contactSourceWhere } from '@/lib/contacts/source-filter';
+import { contactsWhere, type ContactFilters } from '@/lib/contacts/source-filter';
 import { contactSources } from '@/lib/contacts/sources';
 import { toCsv } from '@/lib/contacts/csv';
 import { formatIST } from '@/lib/utils/ist';
@@ -37,7 +36,7 @@ export async function POST(request: NextRequest) {
 
 async function exportContacts(
   request: NextRequest,
-  filters: { ids?: string[]; optInStatus?: string; source?: string; tag?: string; search?: string },
+  filters: ContactFilters & { ids?: string[] },
 ) {
   try {
     const userContext = await getUserContext(request);
@@ -45,18 +44,8 @@ async function exportContacts(
     const storeId = await getCurrentStoreId(request);
     if (!storeId) return NextResponse.json({ error: 'Store ID required' }, { status: 400 });
 
-    const where: Prisma.ContactWhereInput = { storeId };
+    const where = contactsWhere(storeId, filters);
     if (filters.ids?.length) where.id = { in: filters.ids };
-    if (filters.optInStatus && filters.optInStatus !== 'ALL') where.optInStatus = filters.optInStatus as any;
-    if (filters.source && filters.source !== 'ALL') where.AND = [contactSourceWhere(filters.source)];
-    if (filters.tag) where.tags = { array_contains: [filters.tag] };
-    if (filters.search) {
-      where.OR = [
-        { name: { contains: filters.search, mode: 'insensitive' } },
-        { phone: { contains: filters.search } },
-        { email: { contains: filters.search, mode: 'insensitive' } },
-      ];
-    }
 
     const contacts = await prisma.contact.findMany({ where, orderBy: { createdAt: 'desc' } });
 

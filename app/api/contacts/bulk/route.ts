@@ -5,14 +5,18 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getCurrentStoreId } from '@/lib/tenant/api-helpers';
 import { getUserContext } from '@/lib/user-context';
-import { hasNoNumber, recordWhatsAppConsent } from '@/lib/journey-engine/consent';
-import { isValidPhone, normalizePhone } from '@/lib/whatsapp/normalize-phone';
+import { changeTag, markConsent, splitOptInEligible } from '@/lib/contacts/bulk';
+import { contactsWhere, type ContactFilters } from '@/lib/contacts/source-filter';
 
 type BulkAction = 'tag' | 'untag' | 'delete' | 'opt_out' | 'opt_in';
 
 interface BulkRequestBody {
   action: BulkAction;
-  contactIds: string[];
+  contactIds?: string[];
+  /** Instead of contactIds: every contact matching these filters, on all pages. */
+  filters?: ContactFilters;
+  /** With filters: how many contacts the user saw. Nothing happens if that has changed. */
+  expectedCount?: number;
   tag?: string;
 }
 
@@ -30,11 +34,13 @@ export async function POST(request: NextRequest) {
     }
 
     const body: BulkRequestBody = await request.json();
-    const { action, contactIds, tag } = body;
+    const { action, contactIds, filters, expectedCount, tag } = body;
 
-    if (!action || !contactIds || !Array.isArray(contactIds) || contactIds.length === 0) {
+    const byIds = Array.isArray(contactIds) && contactIds.length > 0;
+    const byFilters = !contactIds && !!filters && typeof filters === 'object' && Number.isInteger(expectedCount);
+    if (!action || (!byIds && !byFilters)) {
       return NextResponse.json(
-        { error: 'action and contactIds (non-empty array) are required' },
+        { error: 'action and either contactIds (non-empty array) or filters with expectedCount are required' },
         { status: 400 }
       );
     }
@@ -48,15 +54,19 @@ export async function POST(request: NextRequest) {
 
     // Verify all contacts belong to this store
     const contacts = await prisma.contact.findMany({
-      where: {
-        id: { in: contactIds },
-        storeId,
-      },
-      select: { id: true, tags: true, phone: true, email: true, optInStatus: true },
+      where: byIds ? { id: { in: contactIds }, storeId } : contactsWhere(storeId, filters!),
+      select: { id: true, phone: true, email: true, optInStatus: true },
     });
 
     if (contacts.length === 0) {
       return NextResponse.json({ error: 'No matching contacts found for this store' }, { status: 404 });
+    }
+
+    if (byFilters && contacts.length !== expectedCount) {
+      return NextResponse.json(
+        { error: `The list changed: ${contacts.length} contacts match now, not ${expectedCount}. Nothing was changed. Please select them again.` },
+        { status: 409 }
+      );
     }
 
     const validIds = contacts.map(c => c.id);
@@ -72,71 +82,21 @@ export async function POST(request: NextRequest) {
         break;
       }
 
-      case 'opt_out': {
-        const result = await prisma.contact.updateMany({
-          where: { id: { in: validIds }, storeId },
-          data: {
-            optInStatus: 'OPTED_OUT',
-            optOutAt: new Date(),
-          },
-        });
-        updatedCount = result.count;
+      case 'opt_out':
+        updatedCount = await markConsent(storeId, contacts, false, userContext.userId);
         break;
-      }
 
       case 'opt_in': {
-        // Recorded one by one so each opt-in has a consent record saying who added it.
-        const eligible = contacts.filter(c => !hasNoNumber(c.phone) && isValidPhone(normalizePhone(c.phone)));
-        skippedCount = contacts.length - eligible.length;
-        const pending = eligible.filter(c => c.optInStatus !== 'OPTED_IN');
-        const capturedAt = new Date();
-        for (let i = 0; i < pending.length; i += 5) {
-          await Promise.all(pending.slice(i, i + 5).map(c => recordWhatsAppConsent({
-            storeId,
-            contactId: c.id,
-            phone: c.phone,
-            email: c.email,
-            granted: true,
-            source: 'manual_dashboard',
-            capturedAt,
-            evidence: { markedBy: userContext.userId },
-            // Marking someone here must not send them an older, held-back journey message.
-            resumeSuppressed: false,
-          })));
-        }
-        updatedCount = pending.length;
+        const { eligible, skipped } = splitOptInEligible(contacts);
+        skippedCount = skipped;
+        updatedCount = await markConsent(storeId, eligible, true, userContext.userId);
         break;
       }
 
-      case 'tag': {
-        // Add tag to each contact's tags array individually
-        for (const contact of contacts) {
-          const currentTags = Array.isArray(contact.tags) ? (contact.tags as string[]) : [];
-          if (!currentTags.includes(tag!)) {
-            await prisma.contact.update({
-              where: { id: contact.id },
-              data: { tags: [...currentTags, tag!] },
-            });
-            updatedCount++;
-          }
-        }
+      case 'tag':
+      case 'untag':
+        updatedCount = await changeTag(storeId, validIds, tag!, action === 'tag');
         break;
-      }
-
-      case 'untag': {
-        // Remove tag from each contact's tags array individually
-        for (const contact of contacts) {
-          const currentTags = Array.isArray(contact.tags) ? (contact.tags as string[]) : [];
-          if (currentTags.includes(tag!)) {
-            await prisma.contact.update({
-              where: { id: contact.id },
-              data: { tags: currentTags.filter(t => t !== tag) },
-            });
-            updatedCount++;
-          }
-        }
-        break;
-      }
 
       default:
         return NextResponse.json({ error: `Unknown action: ${action}` }, { status: 400 });

@@ -56,13 +56,17 @@ export default function ContactsPage() {
 
   // Selection
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  // "All pages" belongs to one exact selection, so any change to the selection turns it off.
+  const [allPagesFor, setAllPagesFor] = useState<Set<string> | null>(null);
+  const allPagesSelected = selectedIds.size > 0 && allPagesFor === selectedIds;
+  const selectedCount = allPagesSelected ? totalCount : selectedIds.size;
 
   // Modals
   const [showAddDialog, setShowAddDialog] = useState(false);
   const [showImportCSV, setShowImportCSV] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [syncing, setSyncing] = useState(false);
-  const [updatingConsent, setUpdatingConsent] = useState(false);
+  const [bulkRunning, setBulkRunning] = useState(false);
   const [exporting, setExporting] = useState<'all' | 'selected' | null>(null);
 
   const searchTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -121,6 +125,11 @@ export default function ContactsPage() {
   useEffect(() => {
     loadContacts();
   }, [loadContacts]);
+
+  useEffect(() => {
+    setSelectedIds(new Set());
+    setPage(1);
+  }, [currentStore?.id]);
 
   // Export as CSV: all contacts matching the current filters, or only the selected ones.
   const handleExport = async (scope: 'all' | 'selected') => {
@@ -193,6 +202,12 @@ export default function ContactsPage() {
     }
   };
 
+  const handleSelectAllPages = () => {
+    const ids = new Set(contacts.map(c => c.id));
+    setSelectedIds(ids);
+    setAllPagesFor(ids);
+  };
+
   const handleAddContact = async (data: ContactFormData) => {
     setIsSubmitting(true);
     try {
@@ -239,75 +254,58 @@ export default function ContactsPage() {
     }
   };
 
-  // Bulk actions
-  const handleBulkDelete = async () => {
-    if (!confirm(`Are you sure you want to delete ${selectedIds.size} contact(s)?`)) return;
+  // Bulk actions, on the ticked contacts or on every contact matching the filters
+  const runBulk = async (action: 'delete' | 'opt_in' | 'opt_out' | 'tag', done: string, tag?: string) => {
+    setBulkRunning(true);
     try {
       const bulkHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
       if (currentStore?.id) bulkHeaders['x-store-id'] = currentStore.id;
+      const target = allPagesSelected
+        ? { filters: { search: searchQuery, source: sourceFilter, optInStatus: optInFilter }, expectedCount: totalCount }
+        : { contactIds: Array.from(selectedIds) };
       const res = await fetch('/api/contacts/bulk', {
         method: 'POST',
         credentials: 'include',
         headers: bulkHeaders,
-        body: JSON.stringify({ action: 'delete', contactIds: Array.from(selectedIds) }),
-      });
-      if (res.ok) {
-        setSelectedIds(new Set());
-        loadContacts();
-      }
-    } catch (error) {
-      console.error('Bulk delete failed:', error);
-    }
-  };
-
-  const handleBulkConsent = async (action: 'opt_in' | 'opt_out') => {
-    if (action === 'opt_in') {
-      const optedOut = contacts.filter(c => selectedIds.has(c.id) && c.optInStatus === 'OPTED_OUT').length;
-      const warning = optedOut ? `\n\n${optedOut} of them opted out earlier.` : '';
-      if (!confirm(`Mark ${selectedIds.size} contact(s) as opted in? Only do this if they agreed to get WhatsApp messages from you.${warning}`)) return;
-    }
-    setUpdatingConsent(true);
-    try {
-      const bulkHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (currentStore?.id) bulkHeaders['x-store-id'] = currentStore.id;
-      const res = await fetch('/api/contacts/bulk', {
-        method: 'POST',
-        credentials: 'include',
-        headers: bulkHeaders,
-        body: JSON.stringify({ action, contactIds: Array.from(selectedIds) }),
+        body: JSON.stringify({ action, tag, ...target }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Could not update the contacts');
-      const skipped = data.skipped ? `, ${data.skipped} skipped without a valid phone number` : '';
-      toast.success(`${data.updated} contact(s) marked as opted ${action === 'opt_in' ? 'in' : 'out'}${skipped}`);
-      setSelectedIds(new Set());
-      loadContacts();
+      const skipped = data.skipped ? `, ${data.skipped.toLocaleString()} skipped without a valid phone number` : '';
+      toast.success(`${data.updated.toLocaleString()} contact(s) ${done}${skipped}`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not update the contacts');
     } finally {
-      setUpdatingConsent(false);
+      setBulkRunning(false);
+      setSelectedIds(new Set());
+      loadContacts();
     }
   };
 
-  const handleBulkTag = async () => {
-    const tag = prompt('Enter tag name to apply:');
-    if (!tag?.trim()) return;
-    try {
-      const bulkHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (currentStore?.id) bulkHeaders['x-store-id'] = currentStore.id;
-      const res = await fetch('/api/contacts/bulk', {
-        method: 'POST',
-        credentials: 'include',
-        headers: bulkHeaders,
-        body: JSON.stringify({ action: 'tag', contactIds: Array.from(selectedIds), tag: tag.trim() }),
-      });
-      if (res.ok) {
-        setSelectedIds(new Set());
-        loadContacts();
-      }
-    } catch (error) {
-      console.error('Bulk tag failed:', error);
-    }
+  const handleBulkDelete = () => {
+    const count = selectedCount.toLocaleString();
+    if (allPagesSelected) {
+      const typed = prompt(`This permanently deletes ${count} contacts on all pages, with their chats. Type DELETE to continue.`);
+      if (typed?.trim() !== 'DELETE') return;
+    } else if (!confirm(`Are you sure you want to delete ${count} contact(s)?`)) return;
+    runBulk('delete', 'deleted');
+  };
+
+  const handleBulkConsent = (action: 'opt_in' | 'opt_out') => {
+    const count = selectedCount.toLocaleString();
+    if (action === 'opt_in') {
+      const optedOut = allPagesSelected
+        ? serverStats?.optedOut ?? 0
+        : contacts.filter(c => selectedIds.has(c.id) && c.optInStatus === 'OPTED_OUT').length;
+      const warning = optedOut ? `\n\n${optedOut.toLocaleString()} of them opted out earlier.` : '';
+      if (!confirm(`Mark ${count} contact(s) as opted in? Only do this if they agreed to get WhatsApp messages from you.${warning}`)) return;
+    } else if (allPagesSelected && !confirm(`Mark all ${count} contacts as opted out? They will stop getting WhatsApp messages from you.`)) return;
+    runBulk(action, action === 'opt_in' ? 'marked as opted in' : 'marked as opted out');
+  };
+
+  const handleBulkTag = () => {
+    const tag = prompt(`Enter a tag to add to ${selectedCount.toLocaleString()} contact(s):`)?.trim();
+    if (tag) runBulk('tag', `tagged "${tag}"`, tag);
   };
 
   const totalPages = Math.ceil(totalCount / PAGE_SIZE);
@@ -462,27 +460,38 @@ export default function ContactsPage() {
       {/* Bulk Action Bar */}
       {selectedIds.size > 0 && (
         <div className="flex flex-col gap-3 rounded-xl border border-blue-200 bg-blue-50 p-4 sm:flex-row sm:items-center sm:justify-between">
-          <span className="text-sm font-medium text-blue-700">
-            {selectedIds.size} contact{selectedIds.size > 1 ? 's' : ''} selected
-          </span>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-medium text-blue-700">
+            <span>
+              {bulkRunning && <Loader2 className="mr-1 inline h-4 w-4 animate-spin" />}
+              {allPagesSelected ? 'All ' : ''}{selectedCount.toLocaleString()} contact{selectedCount > 1 ? 's' : ''} selected{allPagesSelected ? ' on all pages' : ''}
+            </span>
+            {!allPagesSelected && totalCount > contacts.length && (
+              <button type="button" onClick={handleSelectAllPages} disabled={bulkRunning} className="font-semibold underline hover:text-blue-900">
+                Select all {totalCount.toLocaleString()} contacts
+              </button>
+            )}
+            <button type="button" onClick={() => setSelectedIds(new Set())} disabled={bulkRunning} className="text-gray-600 underline hover:text-gray-900">
+              Clear
+            </button>
+          </div>
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" size="sm" onClick={() => handleExport('selected')} disabled={exporting !== null}>
+            <Button variant="outline" size="sm" onClick={() => handleExport(allPagesSelected ? 'all' : 'selected')} disabled={exporting !== null}>
               {exporting === 'selected' ? <Loader2 className="w-4 h-4 mr-1 animate-spin" /> : <Download className="w-4 h-4 mr-1" />}
               Export
             </Button>
-            <Button variant="outline" size="sm" onClick={handleBulkTag}>
+            <Button variant="outline" size="sm" onClick={handleBulkTag} disabled={bulkRunning}>
               <Tag className="w-4 h-4 mr-1" />
               Tag
             </Button>
-            <Button variant="outline" size="sm" onClick={() => handleBulkConsent('opt_in')} disabled={updatingConsent}>
+            <Button variant="outline" size="sm" onClick={() => handleBulkConsent('opt_in')} disabled={bulkRunning}>
               <UserCheck className="w-4 h-4 mr-1" />
               Opt In
             </Button>
-            <Button variant="outline" size="sm" onClick={() => handleBulkConsent('opt_out')} disabled={updatingConsent}>
+            <Button variant="outline" size="sm" onClick={() => handleBulkConsent('opt_out')} disabled={bulkRunning}>
               <UserMinus className="w-4 h-4 mr-1" />
               Opt Out
             </Button>
-            <Button variant="outline" size="sm" onClick={handleBulkDelete} className="text-red-600 hover:text-red-700 border-red-200 hover:bg-red-50">
+            <Button variant="outline" size="sm" onClick={handleBulkDelete} disabled={bulkRunning} className="text-red-600 hover:text-red-700 border-red-200 hover:bg-red-50">
               <Trash2 className="w-4 h-4 mr-1" />
               Delete
             </Button>

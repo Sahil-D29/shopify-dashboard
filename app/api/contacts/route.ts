@@ -5,7 +5,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getCurrentStoreId } from '@/lib/tenant/api-helpers';
 import { getUserContext } from '@/lib/user-context';
-import { contactSourceWhere } from '@/lib/contacts/source-filter';
+import { contactsWhere } from '@/lib/contacts/source-filter';
 import type { ContactCreatePayload } from '@/lib/types/contact';
 
 function normalizePhone(phone: string): string {
@@ -39,40 +39,17 @@ export async function GET(request: NextRequest) {
     const sortBy = searchParams.get('sortBy') || 'createdAt';
     const sortOrder = (searchParams.get('sortOrder') || 'desc') as 'asc' | 'desc';
 
-    const where: Record<string, unknown> = { storeId };
-
-    if (search) {
-      where.OR = [
-        { phone: { contains: search, mode: 'insensitive' } },
-        { name: { contains: search, mode: 'insensitive' } },
-        { email: { contains: search, mode: 'insensitive' } },
-        { firstName: { contains: search, mode: 'insensitive' } },
-        { lastName: { contains: search, mode: 'insensitive' } },
-      ];
-    }
-
-    if (source) {
-      // AND, because search already uses the top-level OR.
-      where.AND = [contactSourceWhere(source)];
-    }
-
-    if (optInStatus) {
-      where.optInStatus = optInStatus;
-    }
-
-    if (tag) {
-      where.tags = { array_contains: [tag] };
-    }
+    const where = contactsWhere(storeId, { search, source, optInStatus, tag });
 
     // The cards count the same contacts as the list, so they follow every filter.
     const [contacts, statusCounts] = await Promise.all([
       prisma.contact.findMany({
-        where: where as any,
+        where,
         orderBy: { [sortBy]: sortOrder },
         skip: (page - 1) * limit,
         take: limit,
       }),
-      prisma.contact.groupBy({ by: ['optInStatus'], where: where as any, _count: { _all: true } }),
+      prisma.contact.groupBy({ by: ['optInStatus'], where, _count: { _all: true } }),
     ]);
     const countOf = (status: string) => statusCounts.find(s => s.optInStatus === status)?._count._all ?? 0;
     const total = statusCounts.reduce((sum, s) => sum + s._count._all, 0);
