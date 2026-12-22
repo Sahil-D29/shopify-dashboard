@@ -44,3 +44,8 @@ test('opted-out numbers are skipped in any format; sharing an email with them is
   assert.equal(split.duplicates, 1);
   assert.equal(split.invalidPhone.length, 2);
 });
+
+test('a segment with an old event rule is refused instead of reaching everyone', async () => {
+  filters = { type: 'DYNAMIC', conditionGroups: [{ id: 'g', groupOperator: 'AND', conditions: [], eventRules: [{ id: 'r', action: 'did', eventName: 'custom:x' }] }] };
+  await assert.rejects(resolve(), /old event rule/);
+});

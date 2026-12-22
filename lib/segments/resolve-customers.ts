@@ -32,6 +32,14 @@ function extractConditionGroups(filters: unknown): SegmentGroup[] {
 }
 
 /**
+ * Old segments can hold `eventRules`, which nothing evaluates any more. Ignoring them would
+ * widen the segment (with no other condition, to the whole store), so never send to one.
+ */
+function hasUnsupportedRules(groups: SegmentGroup[]): boolean {
+  return groups.some(group => ((group as { eventRules?: unknown[] }).eventRules?.length ?? 0) > 0);
+}
+
+/**
  * Resolve the customers matching ALL of the given segments (intersection — the
  * semantics campaigns used with `selectedSegments.every(...)`).
  * Returns the full Shopify pool when no segments are provided.
@@ -54,6 +62,9 @@ export async function resolveSegmentCustomers(
   let matchingIds: Set<string> | null = null;
   for (const segment of segments) {
     const conditionGroups = extractConditionGroups(segment.filters);
+    if (hasUnsupportedRules(conditionGroups)) {
+      throw new SendValidationError([{ ...issue('SEGMENT_OUTDATED', `The segment "${segment.name}" uses an old event rule that no longer works, so it would reach the wrong people.`, 'segmentIds'), action: 'Open the segment, set its conditions again and save it.', href: '/segments' }]);
+    }
     const stats = await calculateSegmentStats({
       client,
       storeId,
@@ -91,6 +102,7 @@ export async function customerInSegment(
   const segment = await prisma.segment.findUnique({ where: { id: segmentId } });
   if (!segment) return false;
   const conditionGroups = extractConditionGroups(segment.filters);
+  if (hasUnsupportedRules(conditionGroups)) return false;
   const customerIds = handPickedIds(segment.filters);
   if (conditionGroups.length === 0 && !customerIds) return true; // no conditions → everyone matches
 
