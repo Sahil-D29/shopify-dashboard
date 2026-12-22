@@ -7,15 +7,14 @@ import { useParams, useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/lib/hooks/useToast';
 import type { Campaign } from '@/lib/types/campaign';
+import type { WhatsAppTemplate } from '@/lib/types/whatsapp-config';
+import { CampaignMessagePreview } from '@/components/campaigns/CampaignMessagePreview';
 import {
   ArrowLeft,
-  Send,
   Eye,
   MousePointer,
   ShoppingCart,
-  TrendingUp,
   Users,
-  DollarSign,
   Download,
   RefreshCw,
   AlertCircle,
@@ -28,7 +27,6 @@ import {
   Target,
   Zap,
   ArrowDown,
-  MessageCircle,
 } from 'lucide-react';
 
 interface MessageStats {
@@ -37,10 +35,17 @@ interface MessageStats {
   delivered: number;
   read: number;
   failed: number;
+  clicked: number;
+  orders: number;
+  revenue: number;
   sentRate: number;
   deliveryRate: number;
   readRate: number;
+  clickRate: number;
+  failureRate: number;
 }
+
+const rupees = (value: number): string => `₹${value.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 
 const getErrorMessage = (error: unknown, fallback: string): string =>
   error instanceof Error ? error.message : fallback;
@@ -58,6 +63,7 @@ export default function CampaignDetailPage() {
   const [messageStats, setMessageStats] = useState<MessageStats | null>(null);
   const [lastUpdated, setLastUpdated] = useState<number>(Date.now());
   const [showFailedModal, setShowFailedModal] = useState(false);
+  const [template, setTemplate] = useState<WhatsAppTemplate | null>(null);
   const [segmentNames, setSegmentNames] = useState<Record<string, string>>({});
 
   const isMountedRef = useRef(true);
@@ -211,30 +217,23 @@ export default function CampaignDetailPage() {
     );
   }
 
-  const openRate = (messageStats?.sent ?? campaign.metrics.sent) > 0
-    ? (campaign.metrics.opened / campaign.metrics.sent * 100).toFixed(1)
-    : 0;
-
-  const clickRate = campaign.metrics.opened > 0
-    ? (campaign.metrics.clicked / campaign.metrics.opened * 100).toFixed(1)
-    : 0;
-
-  const conversionRate = campaign.metrics.clicked > 0
-    ? (campaign.metrics.converted / campaign.metrics.clicked * 100).toFixed(1)
-    : 0;
-
-  const deliveryRate = campaign.metrics.sent > 0
-    ? ((messageStats?.delivered ?? campaign.metrics.delivered) / campaign.metrics.sent * 100).toFixed(1)
-    : 0;
-
-  const calculateROI = (): string => {
-    if (campaign.metrics.revenue > 0 && campaign.metrics.sent > 0) {
-      const cost = campaign.metrics.sent * 0.5; // ₹0.5 per message
-      const roi = ((campaign.metrics.revenue - cost) / cost) * 100;
-      return roi.toFixed(1);
-    }
-    return '0';
+  // Before the live numbers arrive, use the totals stored on the campaign.
+  const stats: MessageStats = messageStats ?? {
+    toSend: campaign.estimatedReach, sent: campaign.metrics.sent, delivered: campaign.metrics.delivered,
+    read: campaign.metrics.opened, failed: campaign.metrics.failed, clicked: campaign.metrics.clicked,
+    orders: campaign.metrics.converted, revenue: campaign.metrics.revenue,
+    sentRate: 0, deliveryRate: 0, readRate: 0, clickRate: 0, failureRate: 0,
   };
+  const urlButtons = (template?.buttons ?? []).filter(button => button.url);
+  const clicksUntracked = stats.clicked === 0 && urlButtons.length > 0 && urlButtons.every(button => !button.url!.includes('{{'));
+  const tiles = [
+    { label: 'Audience', value: stats.toSend.toLocaleString(), note: `${stats.sent.toLocaleString()} accepted by WhatsApp`, icon: Users, tone: 'text-gray-500' },
+    { label: 'Delivered', value: stats.delivered.toLocaleString(), note: `${stats.deliveryRate}% of accepted`, icon: CheckCircle2, tone: 'text-green-600' },
+    { label: 'Read', value: stats.read.toLocaleString(), note: `${stats.readRate}% of delivered`, icon: Eye, tone: 'text-blue-600' },
+    { label: 'Clicked', value: clicksUntracked ? '–' : stats.clicked.toLocaleString(), note: clicksUntracked ? 'Not tracked: fixed link' : `${stats.clickRate}% of delivered`, icon: MousePointer, tone: 'text-purple-600' },
+    { label: 'Orders', value: clicksUntracked && !stats.orders ? '–' : stats.orders.toLocaleString(), note: clicksUntracked && !stats.orders ? 'Not tracked: fixed link' : `${rupees(stats.revenue)} revenue`, icon: ShoppingCart, tone: 'text-orange-600' },
+    { label: 'Failed', value: stats.failed.toLocaleString(), note: `${stats.failureRate}% of audience`, icon: XCircle, tone: stats.failed ? 'text-red-600' : 'text-gray-500' },
+  ];
 
   const escapeCSV = (value: string | number): string => {
     const str = String(value);
@@ -246,12 +245,6 @@ export default function CampaignDetailPage() {
   };
 
   const generateCSV = (): string => {
-    const roi = calculateROI();
-    const estimatedCost = campaign.metrics.sent * 0.5;
-    const revenuePerConversion = campaign.metrics.converted > 0
-      ? (campaign.metrics.revenue / campaign.metrics.converted).toFixed(0)
-      : '0';
-
     const rows = [
       ['Metric', 'Value'],
       ['Campaign Name', campaign.name],
@@ -266,34 +259,19 @@ export default function CampaignDetailPage() {
       ['Updated Date', new Date(campaign.updatedAt).toLocaleString()],
       ['Completed Date', campaign.completedAt ? new Date(campaign.completedAt).toLocaleString() : 'N/A'],
       [''],
-      ['Messages Sent', campaign.metrics.sent.toLocaleString()],
-      ['Messages Delivered', campaign.metrics.delivered.toLocaleString()],
-      ['Delivery Rate', `${deliveryRate}%`],
-      ['Messages Opened', campaign.metrics.opened.toLocaleString()],
-      ['Open Rate', `${openRate}%`],
-      ['Messages Clicked', campaign.metrics.clicked.toLocaleString()],
-      ['Click Rate', `${clickRate}%`],
-      ['Conversions', campaign.metrics.converted.toLocaleString()],
-      ['Conversion Rate', `${conversionRate}%`],
-      ['Messages Failed', (messageStats?.failed ?? campaign.metrics.failed).toLocaleString()],
-      ['Failure Rate', campaign.metrics.sent > 0
-        ? `${((campaign.metrics.failed / campaign.metrics.sent) * 100).toFixed(1)}%`
-        : '0%'],
-      ['Unsubscribed', campaign.metrics.unsubscribed.toLocaleString()],
-      ['Unsubscribe Rate', campaign.metrics.sent > 0
-        ? `${((campaign.metrics.unsubscribed / campaign.metrics.sent) * 100).toFixed(2)}%`
-        : '0%'],
+      ['Audience', stats.toSend],
+      ['Accepted by WhatsApp', stats.sent],
+      ['Delivered', stats.delivered],
+      ['Delivery Rate', `${stats.deliveryRate}%`],
+      ['Read', stats.read],
+      ['Read Rate', `${stats.readRate}%`],
+      ['Clicked', clicksUntracked ? 'Not tracked' : stats.clicked],
+      ['Orders', stats.orders],
+      ['Revenue', stats.revenue],
+      ['Failed', stats.failed],
+      ['Failure Rate', `${stats.failureRate}%`],
       [''],
-      ['Revenue Generated', `₹${campaign.metrics.revenue.toLocaleString()}`],
-      ['Revenue (Thousands)', `₹${(campaign.metrics.revenue / 1000).toFixed(1)}k`],
-      ['Revenue per Conversion', `₹${revenuePerConversion}`],
-      ['Estimated Cost', `₹${estimatedCost.toLocaleString()}`],
-      ['Estimated Cost (Thousands)', `₹${(estimatedCost / 1000).toFixed(1)}k`],
-      ['ROI', `${roi}%`],
-      ['Engagement Score', parseFloat(String(openRate)) > 0 ? `${(parseFloat(String(openRate)) / 10).toFixed(1)}/10` : '0.0/10'],
-      [''],
-      ['Estimated Reach', campaign.estimatedReach.toLocaleString()],
-      ['Segments Targeted', campaign.segmentIds.length.toString()],
+      ['Segments Targeted', campaign.segmentIds.length],
       ['Schedule Type', campaign.scheduleType],
       ['Sending Speed', campaign.sendingSpeed],
       ['Timezone', campaign.timezone || 'N/A'],
@@ -447,7 +425,7 @@ export default function CampaignDetailPage() {
               <Download className="w-4 h-4 mr-2" />
               {exporting ? 'Generating...' : 'Export Report'}
             </Button>
-            <Button variant="outline" size="sm" onClick={loadCampaign}>
+            <Button variant="outline" size="sm" onClick={() => { void loadCampaign(); void loadMessageStats(); }}>
               <RefreshCw className="w-4 h-4 mr-2" />
               Refresh
             </Button>
@@ -464,213 +442,28 @@ export default function CampaignDetailPage() {
         </div>
       )}
 
-      {/* Message Status Stats */}
-      {messageStats && (
-        <div className="bg-white rounded-xl p-6 border border-gray-200">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-lg font-bold text-gray-900">Message Delivery Status</h3>
-            <div className="flex items-center gap-2 text-sm text-gray-500">
-              <Clock className="w-4 h-4" />
-              <span>Last updated: {Math.floor((Date.now() - lastUpdated) / 1000)}s ago</span>
+      {/* Results: each number once */}
+      <section aria-label="Results" className="rounded-xl border border-gray-200 bg-white p-6">
+        <div className="mb-5 flex items-center justify-between gap-4">
+          <h3 className="text-lg font-bold text-gray-900">Results</h3>
+          <span className="flex items-center gap-2 text-sm text-gray-500"><Clock className="h-4 w-4" />Updated {new Date(lastUpdated).toLocaleTimeString()}</span>
+        </div>
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-6 md:grid-cols-3 xl:grid-cols-6">
+          {tiles.map(({ label, value, note, icon: Icon, tone }) => (
+            <div key={label} className="min-w-0">
+              <dt className="flex items-center gap-2 text-sm text-gray-600"><Icon className={`h-4 w-4 shrink-0 ${tone}`} />{label}</dt>
+              <dd className="mt-1 text-3xl font-bold tabular-nums text-gray-900">{value}</dd>
+              <dd className="mt-1 text-xs text-gray-500">{note}</dd>
+              {label === 'Failed' && stats.failed > 0 ? (
+                <dd><button type="button" className="mt-1 text-xs font-medium text-red-700 underline" onClick={() => setShowFailedModal(true)}>See why</button></dd>
+              ) : null}
             </div>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-            {/* To Send */}
-            <div className="bg-gradient-to-br from-blue-500 to-blue-600 rounded-xl p-6 text-white shadow-lg relative overflow-hidden">
-              <div className="absolute top-4 right-4 w-12 h-12 bg-white/20 backdrop-blur rounded-full flex items-center justify-center">
-                <Users className="w-6 h-6" />
-              </div>
-              <div className="text-3xl font-bold mb-1">{messageStats.toSend.toLocaleString()}</div>
-              <div className="text-sm opacity-90">To Send</div>
-              <div className="mt-3 h-2 bg-white/20 rounded-full overflow-hidden">
-                <div className="h-full bg-white rounded-full" style={{ width: '100%' }}></div>
-              </div>
-            </div>
-
-            {/* Delivered */}
-            <div className="bg-gradient-to-br from-green-500 to-green-600 rounded-xl p-6 text-white shadow-lg relative overflow-hidden">
-              <div className="absolute top-4 right-4 w-12 h-12 bg-white/20 backdrop-blur rounded-full flex items-center justify-center">
-                <CheckCircle2 className="w-6 h-6" />
-              </div>
-              <div className="text-3xl font-bold mb-1">{messageStats.delivered.toLocaleString()}</div>
-              <div className="text-sm opacity-90">Delivered</div>
-              <div className="mt-1 text-xs opacity-75">{messageStats.deliveryRate.toFixed(1)}% delivery rate</div>
-              <div className="mt-3 h-2 bg-white/20 rounded-full overflow-hidden">
-                <div className="h-full bg-white rounded-full" style={{ width: `${messageStats.deliveryRate}%` }}></div>
-              </div>
-            </div>
-
-            {/* Viewed/Read */}
-            <div className="bg-gradient-to-br from-purple-500 to-purple-600 rounded-xl p-6 text-white shadow-lg relative overflow-hidden">
-              <div className="absolute top-4 right-4 w-12 h-12 bg-white/20 backdrop-blur rounded-full flex items-center justify-center">
-                <Eye className="w-6 h-6" />
-              </div>
-              <div className="text-3xl font-bold mb-1">{messageStats.read.toLocaleString()}</div>
-              <div className="text-sm opacity-90">Viewed/Read</div>
-              <div className="mt-1 text-xs opacity-75">{messageStats.readRate.toFixed(1)}% read rate</div>
-              <div className="mt-3 h-2 bg-white/20 rounded-full overflow-hidden">
-                <div className="h-full bg-white rounded-full" style={{ width: `${messageStats.readRate}%` }}></div>
-              </div>
-            </div>
-
-            {/* Failed */}
-            <div className="bg-gradient-to-br from-red-500 to-red-600 rounded-xl p-6 text-white shadow-lg relative overflow-hidden">
-              <div className="absolute top-4 right-4 w-12 h-12 bg-white/20 backdrop-blur rounded-full flex items-center justify-center">
-                <XCircle className="w-6 h-6" />
-              </div>
-              <div className="text-3xl font-bold mb-1">{messageStats.failed.toLocaleString()}</div>
-              <div className="text-sm opacity-90">Failed</div>
-              <div className="mt-1 text-xs opacity-75">
-                {messageStats.sent > 0 ? ((messageStats.failed / messageStats.sent) * 100).toFixed(1) : 0}% failure rate
-              </div>
-              <div className="mt-3 h-2 bg-white/20 rounded-full overflow-hidden">
-                <div className="h-full bg-white rounded-full" style={{ width: `${messageStats.sent > 0 ? (messageStats.failed / messageStats.sent) * 100 : 0}%` }}></div>
-              </div>
-            </div>
-          </div>
-          {messageStats.failed > 0 && (
-            <div className="mt-4 flex justify-end">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setShowFailedModal(true)}
-                className="text-red-600 border-red-200 hover:bg-red-50"
-              >
-                <XCircle className="w-4 h-4 mr-2" />
-                View Failed Messages
-              </Button>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Key Metrics */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        <div className="bg-gradient-to-br from-blue-500 to-blue-600 rounded-xl p-6 text-white shadow-lg">
-          <div className="flex items-center justify-between mb-2">
-            <Send className="w-8 h-8 opacity-80" />
-          </div>
-          <div className="text-3xl font-bold">{campaign.metrics.sent.toLocaleString()}</div>
-          <div className="text-sm opacity-90">Messages Sent</div>
-          <div className="mt-2 text-xs opacity-75">
-            {campaign.metrics.delivered} delivered ({deliveryRate}%)
-          </div>
-        </div>
-
-        <div className="bg-gradient-to-br from-green-500 to-green-600 rounded-xl p-6 text-white shadow-lg">
-          <div className="flex items-center justify-between mb-2">
-            <Eye className="w-8 h-8 opacity-80" />
-          </div>
-          <div className="text-3xl font-bold">{openRate}%</div>
-          <div className="text-sm opacity-90">Open Rate</div>
-          <div className="mt-2 text-xs opacity-75">
-            {campaign.metrics.opened.toLocaleString()} opened
-          </div>
-        </div>
-
-        <div className="bg-gradient-to-br from-purple-500 to-purple-600 rounded-xl p-6 text-white shadow-lg">
-          <div className="flex items-center justify-between mb-2">
-            <MousePointer className="w-8 h-8 opacity-80" />
-          </div>
-          <div className="text-3xl font-bold">{clickRate}%</div>
-          <div className="text-sm opacity-90">Click Rate</div>
-          <div className="mt-2 text-xs opacity-75">
-            {campaign.metrics.clicked.toLocaleString()} clicked
-          </div>
-        </div>
-
-        <div className="bg-gradient-to-br from-orange-500 to-orange-600 rounded-xl p-6 text-white shadow-lg">
-          <div className="flex items-center justify-between mb-2">
-            <ShoppingCart className="w-8 h-8 opacity-80" />
-          </div>
-          <div className="text-3xl font-bold">{conversionRate}%</div>
-          <div className="text-sm opacity-90">Conversion Rate</div>
-          <div className="mt-2 text-xs opacity-75">
-            {campaign.metrics.converted} conversions
-          </div>
-        </div>
-      </div>
-
-      {/* Revenue & ROI */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <div className="bg-white rounded-xl p-6 border border-gray-200">
-          <div className="flex items-center gap-3 mb-4">
-            <DollarSign className="w-6 h-6 text-green-600" />
-            <h3 className="font-semibold text-gray-900">Revenue Generated</h3>
-          </div>
-          <div className="text-4xl font-bold text-green-600 mb-2">
-            ₹{(campaign.metrics.revenue / 1000).toFixed(1)}k
-          </div>
-          <p className="text-sm text-gray-600">
-            {campaign.metrics.converted > 0
-              ? `₹${(campaign.metrics.revenue / campaign.metrics.converted).toFixed(0)} per conversion`
-              : 'No conversions yet'}
-          </p>
-        </div>
-
-        <div className="bg-white rounded-xl p-6 border border-gray-200">
-          <div className="flex items-center gap-3 mb-4">
-            <TrendingUp className="w-6 h-6 text-blue-600" />
-            <h3 className="font-semibold text-gray-900">ROI</h3>
-          </div>
-          <div className="text-4xl font-bold text-blue-600 mb-2">
-            {calculateROI()}%
-          </div>
-          <p className="text-sm text-gray-600">
-            Estimated cost: ₹{((campaign.metrics.sent * 0.5) / 1000).toFixed(1)}k
-          </p>
-        </div>
-
-        <div className="bg-white rounded-xl p-6 border border-gray-200">
-          <div className="flex items-center gap-3 mb-4">
-            <Users className="w-6 h-6 text-purple-600" />
-            <h3 className="font-semibold text-gray-900">Engagement Score</h3>
-          </div>
-          <div className="text-4xl font-bold text-purple-600 mb-2">
-            {parseFloat(String(openRate)) > 0 ? (parseFloat(String(openRate)) / 10).toFixed(1) : '0.0'}/10
-          </div>
-          <p className="text-sm text-gray-600">
-            {parseFloat(String(openRate)) > 50 ? 'Excellent performance' :
-             parseFloat(String(openRate)) > 30 ? 'Good performance' :
-             'Needs improvement'}
-          </p>
-        </div>
-      </div>
-
-      {/* Performance Metrics Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        <div className="bg-white rounded-xl p-6 border border-gray-200">
-          <div className="text-sm text-gray-600 mb-2">Failed Messages</div>
-          <div className="text-2xl font-bold text-red-600">{campaign.metrics.failed}</div>
-          <div className="text-xs text-gray-500 mt-1">
-            {campaign.metrics.sent > 0
-              ? `${((campaign.metrics.failed / campaign.metrics.sent) * 100).toFixed(1)}% failure rate`
-              : '0%'}
-          </div>
-        </div>
-
-        <div className="bg-white rounded-xl p-6 border border-gray-200">
-          <div className="text-sm text-gray-600 mb-2">Unsubscribed</div>
-          <div className="text-2xl font-bold text-orange-600">{campaign.metrics.unsubscribed}</div>
-          <div className="text-xs text-gray-500 mt-1">
-            {campaign.metrics.sent > 0
-              ? `${((campaign.metrics.unsubscribed / campaign.metrics.sent) * 100).toFixed(2)}% unsubscribe rate`
-              : '0%'}
-          </div>
-        </div>
-
-        <div className="bg-white rounded-xl p-6 border border-gray-200">
-          <div className="text-sm text-gray-600 mb-2">Estimated Reach</div>
-          <div className="text-2xl font-bold text-blue-600">{campaign.estimatedReach.toLocaleString()}</div>
-          <div className="text-xs text-gray-500 mt-1">Target audience size</div>
-        </div>
-
-        <div className="bg-white rounded-xl p-6 border border-gray-200">
-          <div className="text-sm text-gray-600 mb-2">Segments Targeted</div>
-          <div className="text-2xl font-bold text-purple-600">{campaign.segmentIds.length}</div>
-          <div className="text-xs text-gray-500 mt-1">Customer segments</div>
-        </div>
-      </div>
+          ))}
+        </dl>
+        {clicksUntracked ? (
+          <p className="mt-5 text-xs text-gray-500">The button link is fixed inside the approved template, so WhatsApp doesn’t tell us who tapped it. Clicks and orders need a template whose button link ends in a variable.</p>
+        ) : null}
+      </section>
 
       {/* Goal Tracking Progress */}
       {campaign.goalTracking && (campaign.goalTracking as any).enabled && (
@@ -685,7 +478,7 @@ export default function CampaignDetailPage() {
               ? campaign.metrics.revenue
               : goal.goalType === 'CONVERSION'
               ? campaign.metrics.converted
-              : campaign.metrics.opened;
+              : stats.read;
             const progress = goal.targetValue > 0 ? Math.min((currentValue / goal.targetValue) * 100, 100) : 0;
             const label = goal.goalType === 'REVENUE' ? `₹${currentValue.toLocaleString()} / ₹${goal.targetValue.toLocaleString()}` : `${currentValue.toLocaleString()} / ${goal.targetValue.toLocaleString()}`;
             return (
@@ -765,43 +558,7 @@ export default function CampaignDetailPage() {
       {/* Message Preview */}
       <div className="bg-white rounded-xl p-6 border border-gray-200">
         <h3 className="text-lg font-bold text-gray-900 mb-4">Message Content</h3>
-        <div className="bg-gradient-to-br from-green-100 to-green-50 rounded-xl p-6 max-w-2xl">
-          <div className="bg-white rounded-2xl shadow-lg max-w-sm mx-auto">
-            {/* WhatsApp Style Preview */}
-            <div className="bg-green-600 text-white p-4 rounded-t-2xl">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 bg-white rounded-full"></div>
-                <div>
-                  <div className="font-semibold">Your Business</div>
-                  <div className="text-xs opacity-90">Online</div>
-                </div>
-              </div>
-            </div>
-
-            <div className="p-4 bg-[#e5ddd5] min-h-[200px]">
-              <div className="bg-white rounded-lg p-3 shadow-sm max-w-[85%]">
-                <p className="text-sm text-gray-900 whitespace-pre-wrap">
-                  {campaign.messageContent.body}
-                </p>
-                {campaign.messageContent.buttons && campaign.messageContent.buttons.length > 0 && (
-                  <div className="mt-4 space-y-2">
-                    {campaign.messageContent.buttons.map((btn, idx) => (
-                      <button
-                        key={idx}
-                        className="w-full px-4 py-2 bg-green-600 text-white rounded-lg font-medium hover:bg-green-700 text-sm"
-                      >
-                        {btn.text}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <div className="text-xs text-gray-500 text-right mt-2">
-                  12:30 PM ✓✓
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
+        <CampaignMessagePreview campaign={campaign} onTemplate={setTemplate} />
       </div>
 
       {/* Audience Details */}

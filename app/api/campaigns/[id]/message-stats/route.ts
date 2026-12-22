@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { auth } from '@/lib/auth';
 import { getCurrentStoreId } from '@/lib/tenant/api-helpers';
+import { summarizeLogs } from '@/lib/campaigns/stats';
 
 export const runtime = 'nodejs';
 
@@ -35,43 +36,30 @@ export async function GET(
       return NextResponse.json({ error: 'Campaign not found' }, { status: 404 });
     }
 
-    // Aggregate message stats from CampaignLog
-    const logStats = await prisma.campaignLog.groupBy({
-      by: ['status'],
+    const logs = await prisma.campaignLog.findMany({
       where: { campaignId },
-      _count: true,
+      select: { status: true, stepIndex: true, whatsappMessageId: true, deliveredAt: true, readAt: true, clickedAt: true },
     });
-
-    const statusCounts: Record<string, number> = {};
-    for (const row of logStats) {
-      statusCounts[row.status] = row._count;
-    }
-
+    const counts = logs.length ? summarizeLogs(logs) : {
+      sent: campaign.totalSent ?? 0,
+      delivered: campaign.totalDelivered ?? 0,
+      read: campaign.totalOpened ?? 0,
+      clicked: campaign.totalClicked ?? 0,
+      failed: campaign.totalFailed ?? 0,
+    };
+    const rate = (part: number, whole: number) => (whole > 0 ? toTwoDecimal((part / whole) * 100) : 0);
     const toSend = campaign.estimatedReach ?? 0;
-    const sent = (statusCounts['SUCCESS'] ?? 0) + (statusCounts['DELIVERED'] ?? 0) + (statusCounts['READ'] ?? 0);
-    const delivered = (statusCounts['DELIVERED'] ?? 0) + (statusCounts['READ'] ?? 0);
-    const read = statusCounts['READ'] ?? 0;
-    const failed = statusCounts['FAILED'] ?? 0;
-
-    const hasLogs = logStats.length > 0;
-    const accepted = await prisma.campaignLog.count({ where: { campaignId, OR: [ { whatsappMessageId: { not: null } }, { status: { in: ['SUCCESS', 'DELIVERED', 'READ', 'CLICKED', 'REPLIED', 'CONVERTED'] } } ] } });
-    const totalSent = hasLogs ? accepted : campaign.totalSent ?? 0;
-    const totalDelivered = hasLogs ? await prisma.campaignLog.count({ where: { campaignId, OR: [{ deliveredAt: { not: null } }, { status: { in: ['DELIVERED', 'READ'] } }] } }) : campaign.totalDelivered ?? 0;
-    const totalFailed = hasLogs ? failed : campaign.totalFailed ?? 0;
-
-    const sentRate = toSend > 0 ? (totalSent / toSend) * 100 : 0;
-    const deliveryRate = totalSent > 0 ? (totalDelivered / totalSent) * 100 : 0;
-    const readRate = totalDelivered > 0 ? (read / totalDelivered) * 100 : 0;
 
     return NextResponse.json({
       toSend,
-      sent: totalSent,
-      delivered: totalDelivered,
-      read,
-      failed: totalFailed,
-      sentRate: toTwoDecimal(sentRate),
-      deliveryRate: toTwoDecimal(deliveryRate),
-      readRate: toTwoDecimal(readRate),
+      ...counts,
+      orders: campaign.totalConverted ?? 0,
+      revenue: campaign.totalRevenue ?? 0,
+      sentRate: rate(counts.sent, toSend),
+      deliveryRate: rate(counts.delivered, counts.sent),
+      readRate: rate(counts.read, counts.delivered),
+      clickRate: rate(counts.clicked, counts.delivered),
+      failureRate: rate(counts.failed, toSend),
     });
   } catch (error) {
     console.error('[API] Error fetching message stats:', error);
