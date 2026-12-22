@@ -132,7 +132,12 @@ export async function POST(
       );
     }
 
-    const metaPayload = buildMetaPayload(template);
+    let metaPayload: ReturnType<typeof buildMetaPayload>;
+    try {
+      metaPayload = buildMetaPayload(template);
+    } catch (error) {
+      return NextResponse.json({ error: error instanceof Error ? error.message : 'Invalid template' }, { status: 400 });
+    }
 
     const response = await fetch(graphUrl(`${META_GRAPH_API_VERSION}/${wabaId}/message_templates`, accessToken), {
       method: 'POST',

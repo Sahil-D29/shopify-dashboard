@@ -66,7 +66,11 @@ export default function TemplatePreview({ header, body, footer, buttons, sampleV
 
         <div className="bg-white rounded-lg rounded-tl-none shadow-sm text-[14.5px] leading-snug text-[#111b21] overflow-hidden">
           {/* Media header */}
-          {header && header.type !== 'TEXT' && (
+          {header?.type === 'IMAGE' && /^(https:|blob:)/.test(header.content) && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={header.content} alt="Header" className="max-h-56 w-full object-cover" />
+          )}
+          {header && header.type !== 'TEXT' && !(header.type === 'IMAGE' && /^(https:|blob:)/.test(header.content)) && (
             <div className="h-32 bg-gray-200 text-gray-500 flex flex-col items-center justify-center gap-1">
               {mediaIcon}
               <span className="text-xs">{header.type.charAt(0) + header.type.slice(1).toLowerCase()}</span>

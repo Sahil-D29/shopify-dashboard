@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import type { CustomerSegment } from '@/lib/types/segment';
 import { getCurrentStoreId } from '@/lib/tenant/api-helpers';
 import { getUserContext, buildStoreFilter } from '@/lib/user-context';
-import { calculateSegmentStats } from '@/lib/utils/segment-stats';
+import { calculateSegmentStats, handPickedIds } from '@/lib/utils/segment-stats';
 import { getShopifyClientAsync, type ShopifyClient } from '@/lib/shopify/api-helper';
 import { prisma } from '@/lib/prisma';
 
@@ -169,9 +169,10 @@ export async function GET(request: NextRequest) {
           const stats = await calculateSegmentStats({
             client: shopifyClient,
             segmentId: segment.id,
+            customerIds: handPickedIds(segment),
             conditionGroups: segment.conditionGroups,
             forceRefresh: refresh,
-            storeId: storeFilter.storeId || undefined,
+            storeId: segment.storeId || storeFilter.storeId || undefined,
           });
 
           // Graceful stats may carry an error (e.g. Shopify creds invalid) — keep stored values.
@@ -367,6 +368,7 @@ export async function POST(request: NextRequest) {
         const stats = await calculateSegmentStats({
           client,
           segmentId: created.id,
+          customerIds: handPickedIds(created.filters),
           conditionGroups: data.conditionGroups || [],
           forceRefresh: true,
           storeId,

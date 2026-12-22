@@ -36,6 +36,7 @@ interface CreateTemplatePayload {
   content?: string;
   body?: string;
   footer?: string;
+  header?: WhatsAppTemplate['header'];
   hasMediaHeader?: boolean;
   mediaType?: WhatsAppTemplate['mediaType'];
   mediaUrl?: string;
@@ -272,10 +273,10 @@ export async function GET(request: NextRequest) {
     const status = searchParams.get('status');
     const search = searchParams.get('search');
     const pageParam = Number.parseInt(searchParams.get('page') ?? '1', 10);
-    const pageSizeParam = Number.parseInt(searchParams.get('pageSize') ?? '12', 10);
+    const pageSizeParam = Number.parseInt(searchParams.get('pageSize') ?? '500', 10);
 
     const page = Number.isFinite(pageParam) && pageParam > 0 ? pageParam : 1;
-    const pageSize = Number.isFinite(pageSizeParam) && pageSizeParam > 0 ? pageSizeParam : 12;
+    const pageSize = Number.isFinite(pageSizeParam) && pageSizeParam > 0 ? pageSizeParam : 500;
 
     const filtered = all.filter(t => matchesStatus(t, status) && matchesSearch(t, search));
     const total = filtered.length;
@@ -317,9 +318,10 @@ export async function POST(request: NextRequest) {
       content,
       body: content,
       footer: payload.footer,
+      header: payload.header,
       variables,
-      hasMediaHeader: Boolean(payload.hasMediaHeader),
-      mediaType: payload.mediaType,
+      hasMediaHeader: payload.header ? payload.header.type !== 'TEXT' : Boolean(payload.hasMediaHeader),
+      mediaType: payload.header && payload.header.type !== 'TEXT' ? payload.header.type as WhatsAppTemplate['mediaType'] : payload.mediaType,
       mediaUrl: payload.mediaUrl,
       hasButtons: Boolean(buttons?.length),
       buttons,

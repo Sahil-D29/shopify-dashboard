@@ -12,6 +12,8 @@ import { errorIssues, issue, SendValidationError } from '@/lib/whatsapp/issues';
  * Run via cron endpoint every 5 minutes.
  */
 import { prisma } from '@/lib/prisma';
+import { loadOptedOutPhones } from '@/lib/campaigns/audience';
+import { normalizePhone } from '@/lib/whatsapp/normalize-phone';
 import { sendWithSmartWindow } from '@/lib/utils/smart-window';
 
 // ─── Types ─────────────────────────────────────────────────────────
@@ -210,6 +212,7 @@ async function processFollowUpStep(step: FollowUpStep & {
     });
 
     if (eligibleLogs.length === 0) return stats;
+    const optedOutPhones = await loadOptedOutPhones(step.campaign.storeId);
 
     for (const log of eligibleLogs) {
       try {
@@ -220,6 +223,7 @@ async function processFollowUpStep(step: FollowUpStep & {
         const contact = await prisma.contact.findFirst({ where: { storeId: step.campaign.storeId, OR: [{ id: log.customerId.replace(/^contact_/, '') }, { shopifyCustomerId: log.customerId }] } });
         const phone = contact?.phone ?? (log.metadata as any)?.phone;
         if (!phone) throw new SendValidationError([issue('MISSING_PHONE', 'This follow-up recipient has no phone number.', 'phone')]);
+        if (optedOutPhones.has(normalizePhone(phone))) { stats.skipped++; continue; }
         // Personalize message
         const personalizedBody = personalizeBody(step.messageBody, log.customerId);
 

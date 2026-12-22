@@ -6,8 +6,8 @@ import CampaignWizard from '@/components/campaigns/CampaignWizard';
 export default function CreateCampaignPage() {
   const router = useRouter();
 
-  const handleComplete = () => {
-    router.push('/campaigns');
+  const handleComplete = (campaignId?: string) => {
+    router.push(campaignId ? `/campaigns/${campaignId}` : '/campaigns');
   };
 
   return (

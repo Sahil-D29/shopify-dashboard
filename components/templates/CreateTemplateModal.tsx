@@ -18,7 +18,7 @@ export interface TemplatePrefill {
   category?: TemplateCategory;
   language?: string;
   body?: string;
-  header?: { type: HeaderType; content: string };
+  header?: { type: HeaderType; content: string; handle?: string };
   footer?: string;
   buttons?: WhatsAppTemplate['buttons'];
   sampleValues?: Record<string, string>;
@@ -71,6 +71,12 @@ export default function CreateTemplateModal({ open, onClose, onCreated, editTemp
 
   const [headerType, setHeaderType] = useState<HeaderType>(editTemplate?.header?.type || 'NONE');
   const [headerContent, setHeaderContent] = useState(editTemplate?.header?.content || '');
+  // Media headers: Meta's upload handle, plus a preview that lives only in this browser.
+  const [headerHandle, setHeaderHandle] = useState<string | undefined>((editTemplate?.header as { handle?: string } | undefined)?.handle);
+  const [headerPreview, setHeaderPreview] = useState('');
+  const [uploadingHeader, setUploadingHeader] = useState(false);
+  const isMediaHeader = headerType === 'IMAGE' || headerType === 'VIDEO' || headerType === 'DOCUMENT';
+  const clearHeaderFile = () => { setHeaderHandle(undefined); setHeaderPreview(''); };
   const [footer, setFooter] = useState(editTemplate?.footer || '');
   const [buttons, setButtons] = useState(editTemplate?.buttons || []);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -100,6 +106,8 @@ export default function CreateTemplateModal({ open, onClose, onCreated, editTemp
       });
       setHeaderType(editTemplate.header?.type || 'NONE');
       setHeaderContent(editTemplate.header?.content || '');
+      setHeaderHandle((editTemplate.header as { handle?: string } | undefined)?.handle);
+      setHeaderPreview('');
       setFooter(editTemplate.footer || '');
       setButtons(editTemplate.buttons || []);
     } else if (prefill) {
@@ -113,6 +121,7 @@ export default function CreateTemplateModal({ open, onClose, onCreated, editTemp
       });
       setHeaderType(prefill.header?.type || 'NONE');
       setHeaderContent(prefill.header?.content || '');
+      clearHeaderFile();
       setFooter(prefill.footer || '');
       setButtons(prefill.buttons || []);
     } else {
@@ -125,6 +134,7 @@ export default function CreateTemplateModal({ open, onClose, onCreated, editTemp
       });
       setHeaderType('NONE');
       setHeaderContent('');
+      clearHeaderFile();
       setFooter('');
       setButtons([]);
     }
@@ -233,12 +243,30 @@ export default function CreateTemplateModal({ open, onClose, onCreated, editTemp
     const file = e.target.files?.[0];
     if (!file) return;
 
-    // In production, upload to your storage and get URL
-    // For now, create a local URL for preview
-    const fileUrl = URL.createObjectURL(file);
-    setHeaderContent(fileUrl);
-    
-    alert('Note: In production, this file will be uploaded to your storage service. For now, using local preview.');
+    e.target.value = ''; // so the same file can be picked again after an error
+    setErrors(prev => ({ ...prev, header: '' }));
+    clearHeaderFile();
+    setHeaderContent('');
+    setUploadingHeader(true);
+    try {
+      const form = new FormData();
+      form.set('file', file);
+      form.set('type', headerType);
+      const res = await fetch('/api/whatsapp/templates/media', {
+        method: 'POST',
+        headers: currentStore?.id ? { 'x-store-id': currentStore.id } : undefined,
+        body: form,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.handle) throw new Error(data.error || 'Upload failed. Please try again.');
+      setHeaderHandle(data.handle);
+      setHeaderContent(file.name);
+      setHeaderPreview(URL.createObjectURL(file));
+    } catch (error) {
+      setErrors(prev => ({ ...prev, header: error instanceof Error ? error.message : 'Upload failed. Please try again.' }));
+    } finally {
+      setUploadingHeader(false);
+    }
   };
 
   const validateForm = (): boolean => {
@@ -261,7 +289,9 @@ export default function CreateTemplateModal({ open, onClose, onCreated, editTemp
     }
 
     // Header validation
-    if (headerType !== 'NONE' && !headerContent.trim()) {
+    if (isMediaHeader && !headerHandle) {
+      newErrors.header = `Upload the ${headerType.toLowerCase()} first`;
+    } else if (headerType === 'TEXT' && !headerContent.trim()) {
       newErrors.header = 'Header content is required';
     }
 
@@ -327,7 +357,7 @@ export default function CreateTemplateModal({ open, onClose, onCreated, editTemp
     try {
       const templateData = {
         ...formData,
-        header: headerType !== 'NONE' ? { type: headerType, content: headerContent } : undefined,
+        header: headerType !== 'NONE' ? { type: headerType, content: headerContent, ...(isMediaHeader ? { handle: headerHandle } : {}) } : undefined,
         footer: footer || undefined,
         buttons: buttons.length > 0 ? buttons : undefined,
         variables: extractVariables(formData.body),
@@ -381,7 +411,7 @@ export default function CreateTemplateModal({ open, onClose, onCreated, editTemp
     try {
       const templateData = {
         ...formData,
-        header: headerType !== 'NONE' ? { type: headerType, content: headerContent } : undefined,
+        header: headerType !== 'NONE' ? { type: headerType, content: headerContent, ...(isMediaHeader ? { handle: headerHandle } : {}) } : undefined,
         footer: footer || undefined,
         buttons: buttons.length > 0 ? buttons : undefined,
         variables: extractVariables(formData.body),
@@ -539,7 +569,7 @@ export default function CreateTemplateModal({ open, onClose, onCreated, editTemp
             phoneNumber: phone,
             variables: templateVariablesForSend(),
             language: formData.language,
-            mediaUrl: ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(headerType) ? headerContent : undefined,
+            mediaUrl: isMediaHeader && /^https:/i.test(headerContent) ? headerContent : undefined,
             buttonActions: Object.fromEntries(buttons.map((button, index) => [String(index), button.urlExample ?? ''])),
           }
         : { phoneNumber: phone, message: renderForTest() };
@@ -673,7 +703,7 @@ export default function CreateTemplateModal({ open, onClose, onCreated, editTemp
                 <Label className="text-base font-semibold mb-3 block">Header (Optional)</Label>
                 <select
                   value={headerType}
-                  onChange={(e) => setHeaderType(e.target.value as HeaderType)}
+                  onChange={(e) => { setHeaderType(e.target.value as HeaderType); setHeaderContent(''); clearHeaderFile(); setErrors(prev => ({ ...prev, header: '' })); }}
                   className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-base mb-4"
                 >
                   <option value="NONE">None</option>
@@ -720,11 +750,12 @@ export default function CreateTemplateModal({ open, onClose, onCreated, editTemp
                           <input
                             type="file"
                             accept={
-                              headerType === 'IMAGE' ? 'image/*' :
-                              headerType === 'VIDEO' ? 'video/*' :
-                              '.pdf,.doc,.docx'
+                              headerType === 'IMAGE' ? 'image/jpeg,image/png' :
+                              headerType === 'VIDEO' ? 'video/mp4' :
+                              '.pdf'
                             }
                             onChange={handleHeaderFileUpload}
+                            disabled={uploadingHeader}
                             className="hidden"
                             id="header-file"
                           />
@@ -736,18 +767,15 @@ export default function CreateTemplateModal({ open, onClose, onCreated, editTemp
                             {headerType === 'VIDEO' && <Video className="w-12 h-12 text-gray-400" />}
                             {headerType === 'DOCUMENT' && <FileText className="w-12 h-12 text-gray-400" />}
                             <span className="text-sm text-gray-600">
-                              Click to upload {headerType.toLowerCase()} or enter URL below
+                              {uploadingHeader ? 'Uploading to Meta…' : `Click to upload ${headerType === 'IMAGE' ? 'a JPG or PNG (up to 5 MB)' : headerType === 'VIDEO' ? 'an MP4 (up to 16 MB)' : 'a PDF'}`}
                             </span>
                           </label>
                         </div>
-                        <Input
-                          value={headerContent}
-                          onChange={(e) => setHeaderContent(e.target.value)}
-                          placeholder={`${headerType} URL (https://...)`}
-                          className="mt-3 text-base"
-                        />
-                        {headerContent && (
-                          <p className="text-sm text-green-600 mt-2">✓ {headerType} URL set</p>
+                        {headerHandle && (
+                          <p className="text-sm text-green-600 mt-2">✓ {headerContent} uploaded</p>
+                        )}
+                        {!headerHandle && headerContent && !uploadingHeader && (
+                          <p className="text-sm text-amber-700 mt-2">Upload the file again to submit a new version.</p>
                         )}
               </div>
                     )}
@@ -1074,7 +1102,7 @@ export default function CreateTemplateModal({ open, onClose, onCreated, editTemp
           </div>
 
           <TemplatePreview
-            header={headerType !== 'NONE' ? { type: headerType, content: headerContent } : undefined}
+            header={headerType !== 'NONE' ? { type: headerType, content: isMediaHeader ? headerPreview || headerContent : headerContent } : undefined}
             body={formData.body}
             footer={footer}
             buttons={buttons}

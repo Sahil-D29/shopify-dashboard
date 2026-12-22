@@ -10,6 +10,8 @@ import { resolveSegmentCustomers } from '@/lib/segments/resolve-customers';
  * Supports multi-segment targeting, sending speed rate-limiting, and preserves
  * queue items for audit trail instead of deleting them.
  */
+import { loadOptedOutPhones, personPhone, splitAudience } from '@/lib/campaigns/audience';
+import { withApprovedMedia } from '@/lib/whatsapp/template-media';
 import { ShopifyClient } from '@/lib/shopify/client';
 import { prisma } from '@/lib/prisma';
 import { logError } from '@/lib/logger';
@@ -76,7 +78,7 @@ export async function runCampaignWorkerStep(targetCampaignId?: string): Promise<
   const body = messageTemplate.body ?? messageTemplate.messageContent?.body ?? '';
   const subject = messageTemplate.subject ?? messageTemplate.messageContent?.subject ?? '';
 
-  const templateInput = campaignTemplateInput(campaign);
+  let templateInput = campaignTemplateInput(campaign);
   // Rate-limiting delay based on sendingSpeed
   const sendingSpeed = (campaign as any).sendingSpeed ?? 'MEDIUM';
   const delayBetweenMessages = SPEED_DELAY_MS[sendingSpeed] ?? SPEED_DELAY_MS.MEDIUM;
@@ -92,17 +94,44 @@ export async function runCampaignWorkerStep(targetCampaignId?: string): Promise<
         : '',
     });
 
+    // No segment means "everyone" to the audience engine, which must never be sent by accident.
+    if (!campaign.segmentIds?.length && !campaign.segmentId) throw new SendValidationError([issue('SEGMENT_REQUIRED', 'Select at least one segment before sending.', 'segmentIds')]);
     const matchingCustomers = await resolveSegmentCustomers({ client, storeId,
       segmentIds: campaign.segmentIds?.length ? campaign.segmentIds : campaign.segmentId ? [campaign.segmentId] : [], forceRefresh: true });
     if (!matchingCustomers.length) throw new SendValidationError([issue('EMPTY_AUDIENCE', 'No recipients match the selected segment. Review your audience.', 'segmentIds')]);
     const isWhatsApp = !['EMAIL', 'SMS', 'PUSH'].includes(campaign.type);
     const definition = isWhatsApp ? await resolveTemplate(storeId, templateInput) : undefined;
-    if (definition) buildTemplatePayload(definition, templateInput, {}, true);
+    if (definition) {
+      buildTemplatePayload(definition, templateInput, {}, true);
+      // One upload of the approved header image, reused for every recipient.
+      templateInput = await withApprovedMedia(storeId, templateInput, definition);
+    }
+
+    // WhatsApp: leave out opted-out people and repeated numbers. People without a usable
+    // number stay in, so the log shows why they were not messaged.
+    let optedOutPhones = isWhatsApp ? await loadOptedOutPhones(storeId) : new Set<string>();
+    const split = isWhatsApp ? splitAudience(matchingCustomers, optedOutPhones) : null;
+    const audience = split ? [...split.recipients, ...split.invalidPhone] : matchingCustomers;
+    if (!audience.length) throw new SendValidationError([issue('EMPTY_AUDIENCE', 'Everyone in this segment has opted out.', 'segmentIds')]);
+    // A resumed campaign continues where it stopped; nobody is messaged twice.
+    const done = new Set((await prisma.campaignLog.findMany({ where: { campaignId: campaign.id, stepIndex: 0 }, select: { customerId: true } })).map(log => log.customerId));
+    const toSend = audience.filter(customer => !done.has(String(customer.id)));
+    await prisma.campaign.update({ where: { id: campaign.id }, data: { estimatedReach: audience.length } });
     let sent = 0;
     let delivered = 0;
     let failed = 0;
 
-    for (const customer of matchingCustomers) {
+    for (const [index, customer] of toSend.entries()) {
+      // During a long send, notice a pause or a new STOP.
+      if (index > 0 && index % 25 === 0) {
+        const current = await prisma.campaign.findUnique({ where: { id: campaign.id }, select: { status: true } });
+        if (current?.status === 'PAUSED') {
+          await prisma.campaignQueueItem.update({ where: { id: candidate.id }, data: { status: 'PENDING' } });
+          return { processed: 1, campaignId: campaign.id };
+        }
+        if (isWhatsApp) optedOutPhones = await loadOptedOutPhones(storeId);
+      }
+      if (isWhatsApp && optedOutPhones.has(personPhone(customer))) continue;
       const customerId = String(customer.id);
       const personalizedBody = personalizeBody(body, customer);
 
@@ -192,7 +221,7 @@ export async function runCampaignWorkerStep(targetCampaignId?: string): Promise<
       const confirmed = outcomes.filter(log => log.deliveredAt || log.readAt).length;
       await tx.campaign.update({ where: { id: campaign.id }, data: {
         status: outcomes.length > 0 && rejected === outcomes.length ? 'FAILED' : 'COMPLETED',
-        estimatedReach: matchingCustomers.length, completedAt: new Date(), executedAt: campaign.executedAt ?? now,
+        estimatedReach: audience.length, completedAt: new Date(), executedAt: campaign.executedAt ?? now,
         totalSent: accepted, totalDelivered: isWhatsApp ? confirmed : delivered, totalFailed: rejected,
       } });
     });

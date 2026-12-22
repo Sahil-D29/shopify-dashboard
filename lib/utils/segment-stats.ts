@@ -26,7 +26,16 @@ import {
 } from '@/lib/segments/evaluator';
 import { calculateRFMScores } from '@/lib/segments/rfm';
 
+/** The chosen people of a hand-picked segment; undefined for a segment built from conditions. */
+export function handPickedIds(filters: unknown): string[] | undefined {
+  const value = (filters ?? {}) as { type?: string; customerIds?: unknown };
+  if (String(value.type ?? '').toLowerCase() !== 'custom') return undefined;
+  return Array.isArray(value.customerIds) ? value.customerIds.map(String) : [];
+}
+
 export interface SegmentStatsOptions {
+  /** Hand-picked segment: limit the audience to these contact or Shopify ids. */
+  customerIds?: string[];
   client: ShopifyClient;
   segmentId?: string;
   conditionGroups?: SegmentGroup[];
@@ -59,8 +68,10 @@ const statsCache = new Map<string, CachedEntry>();
 
 function getCacheKey(options: SegmentStatsOptions): string {
   if (options.cacheKey) return options.cacheKey;
-  if (options.segmentId) return `segment:${options.segmentId}`;
-  return `preview:${JSON.stringify(options.conditionGroups || [])}`;
+  // The store is part of the key: a lookup without one finds nobody and must not be reused.
+  const store = options.storeId ?? 'no-store';
+  if (options.segmentId) return `segment:${store}:${options.segmentId}`;
+  return `preview:${store}:${JSON.stringify(options.conditionGroups || [])}`;
 }
 
 export function invalidateSegmentStats(key: string) {
@@ -898,6 +909,12 @@ export async function calculateSegmentStats(options: SegmentStatsOptions): Promi
     });
     sourceCustomers = built.people;
     audienceShopifyError = built.shopifyError;
+  }
+
+  // Hand-picked segment: only the chosen people, never the whole store.
+  if (options.customerIds) {
+    const picked = new Set(options.customerIds.map(String));
+    sourceCustomers = sourceCustomers.filter(c => picked.has(String(c.id)) || c.__eventKeys.some(key => picked.has(key)));
   }
 
   const hasConditions = conditionGroups.length > 0 && conditionGroups.some(group => (group.conditions || []).length > 0);

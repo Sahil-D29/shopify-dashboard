@@ -8,6 +8,8 @@ import type { WhatsAppTemplate } from '@/lib/types/whatsapp-config';
 interface MobilePreviewProps {
   template: WhatsAppTemplate | null;
   variableValues?: Record<string, string>;
+  /** Header image chosen for this send; otherwise the approved one is shown. */
+  mediaUrl?: string;
 }
 
 const whatsappHeaderGreen = '#008069';
@@ -160,7 +162,8 @@ const formatSegments = (
   return segments;
 };
 
-export function MobilePreview({ template, variableValues }: MobilePreviewProps) {
+export function MobilePreview({ template, variableValues, mediaUrl }: MobilePreviewProps) {
+  const headerImage = [mediaUrl, template?.header?.content].find(url => /^https:/i.test(url ?? ''));
   const body = template?.body ?? template?.content ?? '';
 
   if (!template) {
@@ -214,7 +217,10 @@ export function MobilePreview({ template, variableValues }: MobilePreviewProps) 
               {/* Media header */}
               {template.header?.type === 'IMAGE' ? (
                 <div className="flex h-48 items-center justify-center overflow-hidden rounded-2xl bg-gray-200 shadow-sm">
-                  <ImageIcon className="h-12 w-12 text-gray-400" />
+                  {headerImage ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={headerImage} alt="Header" className="h-full w-full object-cover" />
+                  ) : <ImageIcon className="h-12 w-12 text-gray-400" />}
                 </div>
               ) : template.header?.type === 'TEXT' ? (
                 <div className="rounded-2xl bg-white px-5 py-4 text-[15px] font-semibold leading-relaxed text-gray-800 shadow-sm">

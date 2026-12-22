@@ -103,21 +103,17 @@ export async function GET(
     // Resolve the matching audience via the shared, Contact-aware engine (Contacts ⋃ Shopify
     // customers, deduped). This lists webhook/custom-event contacts too and never hangs on Shopify.
     const { getShopifyClientAsync } = await import('@/lib/shopify/api-helper');
-    const { calculateSegmentStats } = await import('@/lib/utils/segment-stats');
+    const { calculateSegmentStats, handPickedIds } = await import('@/lib/utils/segment-stats');
     const client = await getShopifyClientAsync(request);
     const stats = await calculateSegmentStats({
       client,
       segmentId: segment.id,
+      customerIds: handPickedIds(segment),
       conditionGroups: segment.conditionGroups ?? [],
-      storeId: storeFilter.storeId || undefined,
+      storeId: segment.storeId,
       forceRefresh: false,
     });
-    let matchedShopifyCustomers = (stats.customers ?? []) as ShopifyCustomer[];
-    // Static/custom audiences are an explicit id list — filter the resolved audience to it.
-    if (segment.type === 'custom' && Array.isArray(segment.customerIds)) {
-      const ids = new Set(segment.customerIds.map(String));
-      matchedShopifyCustomers = matchedShopifyCustomers.filter(c => ids.has(String(c.id)));
-    }
+    const matchedShopifyCustomers = (stats.customers ?? []) as ShopifyCustomer[];
 
     const uniqueCustomers = new Map<string, Customer>();
     matchedShopifyCustomers.forEach(customer => {

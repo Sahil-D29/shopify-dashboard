@@ -1,7 +1,7 @@
 export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import type { CustomerSegment } from '@/lib/types/segment';
-import { calculateSegmentStats } from '@/lib/utils/segment-stats';
+import { calculateSegmentStats, handPickedIds } from '@/lib/utils/segment-stats';
 import { getShopifyClientAsync } from '@/lib/shopify/api-helper';
 import type { JourneyDefinition } from '@/lib/types/journey';
 import type { Campaign } from '@/lib/types/campaign';
@@ -102,6 +102,7 @@ export async function GET(
     const stats = await calculateSegmentStats({
       client,
       segmentId: segment.id,
+      customerIds: handPickedIds(segment),
       conditionGroups: segment.conditionGroups,
       forceRefresh: true,
       storeId: segmentRow.storeId,

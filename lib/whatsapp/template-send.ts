@@ -4,6 +4,7 @@ import { graphUrl } from './graph';
 import { normalizePhone, isValidPhone } from './normalize-phone';
 import { issue, providerIssue, SendValidationError, configurationIssue } from './issues';
 import { buildTemplatePayload, type MetaTemplateDefinition, type TemplateInput } from './template-payload';
+import { withApprovedMedia } from './template-media';
 import { resolveEventMapping } from '@/lib/journeys/event-mapping';
 
 function withRuntimeComponentMappings(
@@ -91,7 +92,7 @@ export function createTemplateChecker(storeId: string) {
 
 export async function prepareTemplateWithDefinition(storeId: string, input: TemplateInput, context = {}, preflight = false) {
   const definition = await resolveTemplate(storeId, input);
-  const preparedInput = preflight ? input : withRuntimeComponentMappings(definition, input, context);
+  const preparedInput = preflight ? input : await withApprovedMedia(storeId, withRuntimeComponentMappings(definition, input, context), definition);
   return { payload: buildTemplatePayload(definition, preparedInput, context, preflight), definition };
 }
 
@@ -124,7 +125,7 @@ export async function sendTemplate(
   const formattedPhone = normalizePhone(phone);
   if (!/^[1-9]\d{7,14}$/.test(formattedPhone) || !isValidPhone(formattedPhone)) throw new SendValidationError([issue('INVALID_PHONE', 'Provide a valid recipient WhatsApp number with country code.', 'phone')]);
   const resolvedDefinition = definition ?? await resolveTemplate(storeId, input);
-  const template = buildTemplatePayload(resolvedDefinition, withRuntimeComponentMappings(resolvedDefinition, input, context), context);
+  const template = buildTemplatePayload(resolvedDefinition, await withApprovedMedia(storeId, withRuntimeComponentMappings(resolvedDefinition, input, context), resolvedDefinition), context);
   let linkIds: string[] = [];
   if (tracking) {
     try {

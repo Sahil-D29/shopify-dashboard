@@ -4,7 +4,7 @@ import type { CustomerSegment } from '@/lib/types/segment';
 import type { ShopifyCustomer } from '@/lib/types/shopify-customer';
 import { requireStoreAccess, filterByStoreId } from '@/lib/tenant/api-helpers';
 import { getShopifyClientAsync } from '@/lib/shopify/api-helper';
-import { calculateSegmentStats } from '@/lib/utils/segment-stats';
+import { calculateSegmentStats, handPickedIds } from '@/lib/utils/segment-stats';
 import { prisma } from '@/lib/prisma';
 import { getSegmentEngagement } from '@/lib/segments/engagement';
 
@@ -65,16 +65,12 @@ export async function GET(
     const stats = await calculateSegmentStats({
       client,
       segmentId: segment.id,
+      customerIds: handPickedIds(segment),
       conditionGroups: segment.conditionGroups || [],
       storeId,
       forceRefresh: false,
     });
-    let matchingCustomers = (stats.customers || []) as ShopifyCustomer[];
-    // Static/custom audiences are an explicit id list — filter the resolved audience to it.
-    if (segment.type === 'custom' && Array.isArray(segment.customerIds)) {
-      const ids = new Set(segment.customerIds.map(String));
-      matchingCustomers = matchingCustomers.filter(c => ids.has(String(c.id)));
-    }
+    const matchingCustomers = (stats.customers || []) as ShopifyCustomer[];
 
     // Calculate analytics
     const totalRevenue = matchingCustomers.reduce(

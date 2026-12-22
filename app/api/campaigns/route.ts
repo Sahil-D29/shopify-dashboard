@@ -3,7 +3,7 @@ import { campaignTemplateInput } from '@/lib/whatsapp/campaign-config';
 import { errorIssues } from '@/lib/whatsapp/issues';
 export const dynamic = 'force-dynamic';
 import type { Prisma } from '@prisma/client';
-import { NextRequest, NextResponse } from 'next/server';
+import { after, NextRequest, NextResponse } from 'next/server';
 import type {
   Campaign,
   CampaignMessageContent,
@@ -44,6 +44,8 @@ interface CampaignCreatePayload {
   labels?: string[];
   useSmartTiming?: boolean;
   status?: string;
+  /** Made once by the launch screen, so a repeated click or retry can't create a second campaign. */
+  launchId?: string;
 }
 
 const loadCampaigns = async (storeId?: string): Promise<Campaign[]> => {
@@ -245,7 +247,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const estimatedReach = await calculateEstimatedReach(
+    const launchId = /^camp_[0-9a-f-]{36}$/i.test(data.launchId ?? '') ? data.launchId! : undefined;
+    const alreadyLaunched = async () => {
+      const existing = launchId ? await prisma.campaign.findUnique({ where: { id: launchId } }) : null;
+      if (!existing) return null;
+      if (existing.storeId !== storeId) return NextResponse.json({ error: 'Campaign already exists' }, { status: 409 });
+      return NextResponse.json({ campaign: transformCampaign(existing as any), success: true, duplicate: true });
+    };
+    const repeated = await alreadyLaunched();
+    if (repeated) return repeated;
+
+    // The wizard already counted the audience, and the send recounts it; don't make the user wait for a third.
+    const estimatedReach = data.estimatedReach && data.estimatedReach > 0 ? data.estimatedReach : await calculateEstimatedReach(
       request,
       data.segmentIds,
       data.estimatedReach ?? 0,
@@ -263,6 +276,7 @@ export async function POST(request: NextRequest) {
         : 'DRAFT';
 
     if (status !== 'DRAFT') {
+      if (!data.segmentIds?.length) return NextResponse.json({ success: false, error: 'Select at least one segment before launching.' }, { status: 422 });
       try { await prepareTemplate(storeId, campaignTemplateInput({ ...data, messageTemplate: data.messageContent }), {}, true); }
       catch (error) { const issues = errorIssues(error); return NextResponse.json({ success: false, error: issues[0].message, issues }, { status: 422 }); }
     }
@@ -287,9 +301,9 @@ export async function POST(request: NextRequest) {
     const validTypes = ['ONE_TIME', 'RECURRING', 'DRIP', 'TRIGGER_BASED'];
     const dbType = validTypes.includes(campaignType) ? campaignType : 'ONE_TIME';
 
-    const dbCampaign = await prisma.campaign.create({
+    const created = await prisma.campaign.create({
       data: {
-        id: `camp_${randomUUID()}`,
+        id: launchId ?? `camp_${randomUUID()}`,
         storeId,
         name: data.name,
         description: data.description ?? null,
@@ -357,7 +371,12 @@ export async function POST(request: NextRequest) {
           },
         },
       },
+    }).catch((error: { code?: string }) => {
+      if (launchId && error?.code === 'P2002') return null; // the other click got here first
+      throw error;
     });
+    if (!created) return (await alreadyLaunched()) ?? NextResponse.json({ error: 'Campaign already exists' }, { status: 409 });
+    const dbCampaign = created;
 
     // Save follow-up steps if provided
     const followUpSteps = (data as any).followUpSteps as
@@ -411,31 +430,13 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Immediate campaigns: run the worker inline so the user gets instant
-    // feedback (sent counts, or a FAILED status with the reason) instead of a
-    // campaign that silently stays on RUNNING.
-    if (status === 'RUNNING') {
-      try {
+    // Send in the background: a big audience takes far longer than a request should. The campaign
+    // page shows progress, and the one-minute automation tick picks it up if this start is lost.
+    if (status === 'RUNNING' && !sendError) {
+      after(async () => {
         const { runCampaignWorkerStep } = await import('@/jobs/campaign.worker');
-        for (let i = 0; i < 3; i++) {
-          const result = await runCampaignWorkerStep(dbCampaign.id);
-          if (result.error && result.campaignId === dbCampaign.id) {
-            sendError = result.error;
-            break;
-          }
-          if (!result.processed) break;
-        }
-      } catch (runError) {
-        sendError = runError instanceof Error ? runError.message : String(runError);
-        console.error('[API] Inline campaign run failed:', runError);
-      }
-      // Surface setup/send problems instead of leaving the campaign on RUNNING
-      // (there is no cron to retry, so a silent RUNNING never resolves).
-      if (sendError) {
-        await prisma.campaign
-          .update({ where: { id: dbCampaign.id }, data: { status: 'FAILED' } })
-          .catch(() => {});
-      }
+        await runCampaignWorkerStep(dbCampaign.id).catch(error => console.error('[API] Campaign send failed:', error));
+      });
     }
 
     const refreshed = await prisma.campaign.findUnique({

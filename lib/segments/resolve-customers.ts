@@ -1,7 +1,7 @@
 import type { ShopifyClient } from '@/lib/shopify/api-helper';
 import type { ShopifyCustomer } from '@/lib/types/shopify-customer';
 import type { SegmentGroup } from '@/lib/types/segment';
-import { calculateSegmentStats } from '@/lib/utils/segment-stats';
+import { calculateSegmentStats, handPickedIds } from '@/lib/utils/segment-stats';
 import { issue, SendValidationError } from '@/lib/whatsapp/issues';
 
 /**
@@ -60,6 +60,7 @@ export async function resolveSegmentCustomers(
       conditionGroups,
       customers,
       segmentId: segment.id,
+      customerIds: handPickedIds(segment.filters),
       forceRefresh: forceRefresh ?? false,
     });
     if (stats.error) throw new SendValidationError([{ ...issue('AUDIENCE_UNAVAILABLE', 'The selected audience could not be verified against Shopify.', 'segmentIds'), action: 'Check your Shopify connection in Settings, then recheck the audience.', href: '/settings' }]);
@@ -90,12 +91,14 @@ export async function customerInSegment(
   const segment = await prisma.segment.findUnique({ where: { id: segmentId } });
   if (!segment) return false;
   const conditionGroups = extractConditionGroups(segment.filters);
-  if (conditionGroups.length === 0) return true; // no conditions → everyone matches
+  const customerIds = handPickedIds(segment.filters);
+  if (conditionGroups.length === 0 && !customerIds) return true; // no conditions → everyone matches
 
   const stats = await calculateSegmentStats({
     client: ctx.client,
     storeId: ctx.storeId,
     conditionGroups,
+    customerIds,
     customers: [customer],
     forceRefresh: false,
   });

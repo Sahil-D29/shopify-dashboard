@@ -311,13 +311,31 @@ export function UnifiedWhatsAppConfig({
                 Use product image from the journey event
               </label>
               {!config.useDynamicMedia ? (
-                <Input
-                  type="url"
-                  placeholder="https://…"
-                  value={config.mediaUrl ?? ''}
-                  onChange={event => onConfigChange({ mediaUrl: event.target.value })}
-                />
+                <div className="space-y-1.5">
+                  <p className="text-xs text-[#4A4139]">
+                    {config.mediaUrl ? 'Sending the file from this link:' : 'Sending the approved file. To use another one, add its link:'}
+                  </p>
+                  <Input
+                    type="url"
+                    placeholder="https://… (optional)"
+                    value={config.mediaUrl ?? ''}
+                    onChange={event => onConfigChange({ mediaUrl: event.target.value.trim() || undefined })}
+                  />
+                </div>
               ) : null}
+            </section>
+          ) : null}
+
+          {selectedTemplate?.buttons?.length ? (
+            <section className="space-y-2">
+              <p className="text-[13px] font-semibold text-[#4A4139]">Buttons</p>
+              {selectedTemplate.buttons.map((button, index) => (
+                <div key={button.id ?? index} className="rounded-lg border border-[#E8E4DE] bg-white px-3 py-2">
+                  <p className="text-[13px] font-medium text-[#4A4139]">{button.text || button.label}</p>
+                  <p className="break-all text-[11px] text-[#8B7F76]">{button.url || button.phoneNumber || 'Quick reply'}</p>
+                </div>
+              ))}
+              <p className="text-[11px] text-[#8B7F76]">Buttons are part of the approved template. To change one, submit a new template.</p>
             </section>
           ) : null}
 
@@ -404,7 +422,7 @@ export function UnifiedWhatsAppConfig({
               })}
             </section>
           ) : selectedTemplate?.hasButtons ? (
-            <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">This template has only static buttons; no link mapping is required.</p>
+            <p className="text-xs text-slate-600">These links are fixed in the approved template, so there is nothing to set.</p>
           ) : null}
 
           {/* Test Send — compact inline */}
@@ -500,7 +518,7 @@ export function UnifiedWhatsAppConfig({
                   transition: "transform 200ms ease",
                 }}
               >
-                <MobilePreview template={selectedTemplate} variableValues={variablePreview} />
+                <MobilePreview template={selectedTemplate} variableValues={variablePreview} mediaUrl={config.mediaUrl} />
               </div>
             ) : (
               <div className="flex flex-col items-center justify-center py-12 text-center">

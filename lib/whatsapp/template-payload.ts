@@ -7,7 +7,7 @@ export interface MetaTemplateDefinition {
   language: string;
   status: string;
   parameter_format?: string;
-  components: Array<{ type: string; format?: string; text?: string; buttons?: Array<{ type: string; text?: string; url?: string; example?: string[] }> }>;
+  components: Array<{ type: string; format?: string; text?: string; example?: { header_handle?: string[] }; buttons?: Array<{ type: string; text?: string; url?: string; example?: string[] }> }>;
 }
 export interface TemplateInput {
   templateId?: string;
@@ -72,7 +72,9 @@ export function buildTemplatePayload(template: MetaTemplateDefinition, input: Te
       const media = existing?.parameters?.find((p: any) => p.type === mediaType)?.[mediaType];
       const product = context.product ?? context.triggerEvent?.product;
       const url = input.useDynamicMedia ? product?.image?.src ?? product?.image?.url ?? product?.image_url ?? product?.imageUrl : input.mediaUrl ?? media?.link;
-      if (!(preflight && input.useDynamicMedia) && !media?.id && (!url || !/^https:\/\//i.test(url))) errors.push(issue('MISSING_MEDIA', `Provide an HTTPS ${mediaType} URL for the template header.`, 'mediaUrl'));
+      // Preflight: without a chosen file, the approved one is attached at send time.
+      const approvedLater = preflight && !input.mediaUrl && /^https:\/\//i.test(component.example?.header_handle?.[0] ?? '');
+      if (!approvedLater && !(preflight && input.useDynamicMedia) && !media?.id && (!url || !/^https:\/\//i.test(url))) errors.push(issue('MISSING_MEDIA', `Provide an HTTPS ${mediaType} URL for the template header.`, 'mediaUrl'));
       components.push({ type: 'header', parameters: [{ type: mediaType, [mediaType]: media?.id ? { id: media.id } : { link: url } }] });
     } else if (type === 'HEADER' && component.format !== 'TEXT') {
       errors.push(issue('UNSUPPORTED_TEMPLATE', 'This template header requires a supported template type.', 'templateId'));

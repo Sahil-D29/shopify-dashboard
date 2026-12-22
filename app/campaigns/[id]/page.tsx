@@ -156,7 +156,12 @@ export default function CampaignDetailPage() {
 
     const interval = setInterval(() => {
       void loadMessageStats({ silent: true });
-    }, 10000);
+      // Quietly pick up the final status, without the full-page loader.
+      fetch(`/api/campaigns/${campaignId}`)
+        .then(response => (response.ok ? response.json() : null))
+        .then(data => { if (data?.campaign && isMountedRef.current) setCampaign(data.campaign); })
+        .catch(() => {});
+    }, 5000);
 
     return () => {
       clearInterval(interval);
@@ -449,6 +454,15 @@ export default function CampaignDetailPage() {
           </div>
         </div>
       </div>
+
+      {campaign.status === 'RUNNING' && (
+        <div role="status" className="flex items-center gap-3 rounded-xl border border-blue-200 bg-blue-50 px-5 py-4 text-sm text-blue-900">
+          <RefreshCw className="h-4 w-4 animate-spin" />
+          <span>
+            <strong>Sending…</strong> {(messageStats?.sent ?? 0).toLocaleString()} sent, {(messageStats?.failed ?? 0).toLocaleString()} failed of {(messageStats?.toSend ?? 0).toLocaleString()}. You can leave this page; sending continues.
+          </span>
+        </div>
+      )}
 
       {/* Message Status Stats */}
       {messageStats && (

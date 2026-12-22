@@ -53,8 +53,11 @@ export interface TemplateComponentMapping {
 
 export interface TemplateHeader {
   type: 'TEXT' | 'IMAGE' | 'VIDEO' | 'DOCUMENT';
+  /** Text headers: the text. Media headers: the file name, or Meta's link once approved. */
   content?: string;
   mediaUrl?: string;
+  /** Media headers: Meta's upload handle, sent for review with the template. */
+  handle?: string;
 }
 
 export interface WhatsAppTemplateBodyParameter {

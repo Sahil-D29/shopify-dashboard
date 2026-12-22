@@ -2,12 +2,11 @@
 
 import { toISTDateTimeLocal, toISTDateInput, parseISTDateTimeLocal } from '@/lib/utils/ist';
 import TemplateRuntimeFields from '@/components/templates/TemplateRuntimeFields';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Calendar,
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -40,6 +39,7 @@ import type { CustomerSegment } from '@/lib/types/segment';
 import type { WhatsAppTemplate } from '@/lib/types/whatsapp-config';
 import { UnifiedWhatsAppConfig } from '@/components/journeys/nodes/whatsapp/UnifiedWhatsAppConfig';
 import { AdvancedWhatsAppSettings } from '@/components/campaigns/AdvancedWhatsAppSettings';
+import { MobilePreview } from '@/components/journeys/MobilePreview';
 import TemplatePickerModal from '@/components/campaigns/TemplatePickerModal';
 import SegmentBuilder from '@/components/segments/SegmentBuilder';
 import {
@@ -53,7 +53,16 @@ import FollowUpBuilder, { type FollowUpStep } from '@/components/campaigns/Follo
 
 interface CampaignWizardProps {
   campaignId?: string;
-  onComplete: () => void;
+  onComplete: (campaignId?: string) => void;
+}
+
+/** Who the campaign would message right now, counted by the server. */
+interface AudienceCheck {
+  matched: number;
+  willSend: number;
+  optedOut: number;
+  noPhone: number;
+  duplicates: number;
 }
 
 type ScheduleType = 'IMMEDIATE' | 'SCHEDULED' | 'RECURRING';
@@ -199,7 +208,7 @@ export default function CampaignWizard({ campaignId, onComplete }: CampaignWizar
   const [campaignData, setCampaignData] = useState<CampaignFormData>(defaultCampaignData);
 
   const isEditMode = Boolean(campaignId);
-  const [showPresets, setShowPresets] = useState(!isEditMode);
+  const [showPresets, setShowPresets] = useState(false);
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
   const abandonedCartsHidden = featureFlags.disabledItems.includes('abandoned_carts');
   const availablePresets = useMemo(
@@ -317,15 +326,45 @@ export default function CampaignWizard({ campaignId, onComplete }: CampaignWizar
   };
 
   const [savingDraft, setSavingDraft] = useState(false);
+  const [launching, setLaunching] = useState(false);
+  const launchingRef = useRef(false);
+  // One id per launch, so a second click or a retry can never create a second campaign.
+  const launchIdRef = useRef(`camp_${crypto.randomUUID()}`);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [audience, setAudience] = useState<AudienceCheck | null>(null);
+  const [audienceError, setAudienceError] = useState<string | null>(null);
+  const segmentKey = campaignData.segmentIds.join(',');
+
+  useEffect(() => {
+    if (currentStep !== 5 || !segmentKey) return;
+    let cancelled = false;
+    setAudience(null);
+    setAudienceError(null);
+    fetch('/api/campaigns/audience-check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ segmentIds: segmentKey.split(',') }),
+    })
+      .then(async response => {
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || 'Could not count the audience');
+        if (!cancelled) setAudience(data);
+      })
+      .catch(error => { if (!cancelled) setAudienceError(getErrorMessage(error, 'Could not count the audience')); });
+    return () => { cancelled = true; };
+  }, [currentStep, segmentKey]);
 
   const handleLaunch = async () => {
+    if (launchingRef.current) return;
+    launchingRef.current = true;
+    setLaunching(true);
     try {
       const url = isEditMode ? `/api/campaigns/${campaignId}` : '/api/campaigns';
       const method = isEditMode ? 'PUT' : 'POST';
       const response = await fetch(url, {
         method,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...campaignData, ...(isEditMode ? { status: campaignData.scheduleType === 'IMMEDIATE' ? 'DRAFT' : 'SCHEDULED' } : {}) }),
+        body: JSON.stringify({ ...campaignData, launchId: launchIdRef.current, estimatedReach: audience?.willSend || estimatedReach || undefined, ...(isEditMode ? { status: campaignData.scheduleType === 'IMMEDIATE' ? 'DRAFT' : 'SCHEDULED' } : {}) }),
       });
       const payload = (await response.json().catch(() => ({}))) as ApiErrorPayload & { sendError?: string };
       if (!response.ok) throw new Error((payload as any).issues?.map((item: any) => item.message + ' ' + item.action).join(' ') || payload.error || payload.message || 'Unable to save campaign');
@@ -334,17 +373,22 @@ export default function CampaignWizard({ campaignId, onComplete }: CampaignWizar
         const result = await launched.json();
         if (!launched.ok || result.success === false) throw new Error(result.issues?.map((item: any) => item.message + ' ' + item.action).join(' ') || result.error || result.message || 'Campaign failed. Open Issues for details.');
       }
+      const startsNow = campaignData.scheduleType === 'IMMEDIATE';
       if ((payload as any).success === false && !payload.sendError) {
         toast.error('Campaign failed. Open its Sending issues panel for details.');
       } else if (payload.sendError) {
         toast.error(`Campaign saved, but sending failed: ${payload.sendError}`);
       } else {
-        toast.success(isEditMode ? 'Campaign updated successfully' : 'Campaign launched successfully');
+        toast.success(startsNow ? 'Campaign started. Follow the progress on this page.' : isEditMode ? 'Campaign updated' : 'Campaign scheduled');
       }
-      onComplete();
+      onComplete((payload as { campaign?: { id?: string } }).campaign?.id ?? campaignId);
     } catch (error) {
       console.error('Failed to launch campaign', error);
       toast.error(getErrorMessage(error, `Failed to ${isEditMode ? 'update' : 'create'} campaign`));
+      setConfirmOpen(false);
+    } finally {
+      launchingRef.current = false;
+      setLaunching(false);
     }
   };
 
@@ -409,24 +453,25 @@ export default function CampaignWizard({ campaignId, onComplete }: CampaignWizar
         </div>
       </div>
 
-      {/* Preset Selector (only for new campaigns, before step 1) */}
+      {/* Presets: closed until asked for, and nothing is filled in until one is chosen */}
+      {!isEditMode && currentStep === 1 && (
+        <div className="px-4 pt-6 sm:px-6 lg:px-8">
+          <button
+            type="button"
+            onClick={() => setShowPresets(open => !open)}
+            aria-expanded={showPresets}
+            className="mx-auto flex w-full max-w-2xl items-center justify-between rounded-lg border border-gray-300 bg-white px-4 py-3 text-sm text-gray-700 hover:border-blue-400"
+          >
+            <span className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-amber-500" />
+              {selectedPresetId ? <>Preset: <strong>{availablePresets.find(p => p.id === selectedPresetId)?.name}</strong></> : 'Start from a preset (optional)'}
+            </span>
+            {showPresets ? <ChevronUp className="h-4 w-4 text-gray-400" /> : <ChevronDown className="h-4 w-4 text-gray-400" />}
+          </button>
+        </div>
+      )}
       {!isEditMode && currentStep === 1 && showPresets && (
-        <div className="border-b border-gray-200 bg-gradient-to-r from-amber-50 to-orange-50 p-6">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
-                <Sparkles className="w-5 h-5 text-amber-500" />
-                Start from a Preset
-              </h3>
-              <p className="text-sm text-gray-600">Choose a template to pre-fill your campaign, or start from scratch.</p>
-            </div>
-            <button
-              onClick={() => setShowPresets(false)}
-              className="text-sm text-gray-500 hover:text-gray-800 font-medium"
-            >
-              Skip &rarr;
-            </button>
-          </div>
+        <div className="mx-4 mt-3 max-h-[420px] overflow-y-auto rounded-lg border border-gray-200 bg-gray-50 p-4 sm:mx-6 lg:mx-8">
           <div className="space-y-4">
             {PRESET_CATEGORIES.map(cat => {
               const presets = availablePresets.filter(p => p.category === cat.key);
@@ -472,23 +517,6 @@ export default function CampaignWizard({ campaignId, onComplete }: CampaignWizar
         </div>
       )}
 
-      {/* Show "preset applied" banner */}
-      {!isEditMode && selectedPresetId && !showPresets && currentStep === 1 && (
-        <div className="mx-8 mt-4 px-4 py-3 rounded-lg bg-blue-50 border border-blue-200 flex items-center justify-between">
-          <div className="flex items-center gap-2 text-sm text-blue-800">
-            <CheckCircle2 className="w-4 h-4 text-blue-600" />
-            Preset applied: <strong>{availablePresets.find(p => p.id === selectedPresetId)?.name}</strong>
-            <span className="text-blue-600">— customize any field below</span>
-          </div>
-          <button
-            onClick={() => { setShowPresets(true); }}
-            className="text-xs text-blue-600 hover:text-blue-800 font-medium underline"
-          >
-            Change Preset
-          </button>
-        </div>
-      )}
-
       {/* Body */}
       <div className="min-h-[500px] p-4 sm:p-6 lg:p-8">
         {currentStep === 1 && <StepDetails campaignData={campaignData} setCampaignData={setCampaignData} availableTriggerEvents={availableTriggerEvents} />}
@@ -497,7 +525,7 @@ export default function CampaignWizard({ campaignId, onComplete }: CampaignWizar
         )}
         {currentStep === 3 && <StepMessage campaignData={campaignData} setCampaignData={setCampaignData} />}
         {currentStep === 4 && <StepSchedule campaignData={campaignData} setCampaignData={setCampaignData} />}
-        {currentStep === 5 && <StepReview campaignData={campaignData} estimatedReach={estimatedReach} selectedSegments={selectedSegments} availableTriggerEvents={availableTriggerEvents} />}
+        {currentStep === 5 && <StepReview audience={audience} audienceError={audienceError} campaignData={campaignData} estimatedReach={estimatedReach} selectedSegments={selectedSegments} availableTriggerEvents={availableTriggerEvents} />}
       </div>
 
       {/* Footer */}
@@ -516,21 +544,40 @@ export default function CampaignWizard({ campaignId, onComplete }: CampaignWizar
             type="button"
             variant="outline"
             size="lg"
-            disabled={savingDraft || loadingCampaign || !campaignData.name.trim()}
+            disabled={savingDraft || launching || loadingCampaign || !campaignData.name.trim()}
             title={!campaignData.name.trim() ? 'Add a campaign name first' : 'Save this campaign as a draft'}
           >
             {savingDraft ? 'Saving…' : 'Save as Draft'}
           </Button>
           <Button
-            onClick={currentStep === steps.length ? handleLaunch : handleNext}
+            onClick={currentStep === steps.length ? () => setConfirmOpen(true) : handleNext}
             size="lg"
             className="bg-blue-600 hover:bg-blue-700"
-            disabled={loadingCampaign || (currentStep === 1 && !campaignData.name.trim()) || (currentStep === 2 && campaignData.segmentIds.length === 0) || (currentStep === 3 && !campaignData.messageContent.body.trim())}
+            disabled={loadingCampaign || launching || (currentStep === steps.length && !audienceError && (!audience || audience.willSend === 0)) || (currentStep === 1 && !campaignData.name.trim()) || (currentStep === 2 && campaignData.segmentIds.length === 0) || (currentStep === 3 && !campaignData.messageContent.body.trim())}
           >
-            {loadingCampaign ? 'Loading...' : currentStep === steps.length ? (isEditMode ? 'Update Campaign' : 'Launch Campaign') : (<>Continue <ChevronRight className="ml-2 h-4 w-4" /></>)}
+            {loadingCampaign ? 'Loading...' : launching ? 'Launching…' : currentStep === steps.length && !audience && !audienceError ? 'Counting audience…' : currentStep === steps.length ? (isEditMode ? 'Update Campaign' : 'Launch Campaign') : (<>Continue <ChevronRight className="ml-2 h-4 w-4" /></>)}
           </Button>
         </div>
       </div>
+
+      <Dialog open={confirmOpen} onOpenChange={open => { if (!launching) setConfirmOpen(open); }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>{campaignData.scheduleType === 'IMMEDIATE' ? 'Send this campaign now?' : 'Schedule this campaign?'}</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-gray-700">
+            <strong>{campaignData.name}</strong> will go to{' '}
+            <strong>{audience ? `${audience.willSend.toLocaleString()} ${audience.willSend === 1 ? 'person' : 'people'}` : `about ${estimatedReach.toLocaleString()} people`}</strong>
+            {campaignData.scheduleType === 'IMMEDIATE' ? '. Messages can’t be taken back once sent.' : '.'}
+          </p>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" disabled={launching} onClick={() => setConfirmOpen(false)}>Cancel</Button>
+            <Button type="button" className="bg-blue-600 hover:bg-blue-700" disabled={launching} onClick={handleLaunch}>
+              {launching ? 'Launching…' : campaignData.scheduleType === 'IMMEDIATE' ? 'Send now' : 'Schedule'}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
@@ -747,7 +794,7 @@ function StepMessage({ campaignData, setCampaignData }: { campaignData: Campaign
     (async () => {
       setTemplatesLoading(true);
       try {
-        const res = await fetch('/api/whatsapp/templates', { cache: 'no-store' });
+        const res = await fetch('/api/whatsapp/templates?pageSize=1000', { cache: 'no-store' });
         const data = await res.json();
         if (res.ok && data.templates) {
           setTemplates(data.templates);
@@ -778,6 +825,9 @@ function StepMessage({ campaignData, setCampaignData }: { campaignData: Campaign
         ...p.whatsappConfig,
         templateName: template.name,
         templateLanguage: template.language,
+        // These belong to the previous template.
+        mediaUrl: undefined,
+        buttonActions: undefined,
       },
     }));
   };
@@ -868,7 +918,7 @@ function StepMessage({ campaignData, setCampaignData }: { campaignData: Campaign
           <MessageSquare className="h-5 w-5 text-blue-600" />
           <h4 className="font-semibold text-gray-900">Message</h4>
         </div>
-        <UnifiedWhatsAppConfig templates={templates} templatesLoading={templatesLoading} selectedTemplate={selectedTemplate} config={whatsappConfig} bodyFields={bodyFields} variableMappings={variableMappings} variablePreview={variablePreview} onTemplateSelect={handleTemplateSelect} onBodyFieldChange={(f) => { setBodyFields(f); handleConfigChange({ bodyFields: f }); }} onVariableMappingsChange={(m) => { setVariableMappings(m); handleConfigChange({ variableMappings: m }); }} onSendTest={handleSendTest} dataSources={[]} triggerContext="generic" validationErrors={[]} />
+        <UnifiedWhatsAppConfig onConfigChange={handleConfigChange} templates={templates} templatesLoading={templatesLoading} selectedTemplate={selectedTemplate} config={whatsappConfig} bodyFields={bodyFields} variableMappings={variableMappings} variablePreview={variablePreview} onTemplateSelect={handleTemplateSelect} onBodyFieldChange={(f) => { setBodyFields(f); handleConfigChange({ bodyFields: f }); }} onVariableMappingsChange={(m) => { setVariableMappings(m); handleConfigChange({ variableMappings: m }); }} onSendTest={handleSendTest} dataSources={[]} triggerContext="generic" validationErrors={[]} />
       </div>
 
       {/* ─── Advanced (Delivery + Validate) ─── */}
@@ -1108,16 +1158,31 @@ function StepSchedule({ campaignData, setCampaignData }: { campaignData: Campaig
    Step 5 — Review
    ═══════════════════════════════════════════ */
 function StepReview({
+  audience,
+  audienceError,
   campaignData,
   selectedSegments,
   estimatedReach,
   availableTriggerEvents,
 }: {
+  audience: AudienceCheck | null;
+  audienceError: string | null;
   campaignData: CampaignFormData;
   selectedSegments: CustomerSegment[];
   estimatedReach: number;
   availableTriggerEvents: typeof TRIGGER_EVENTS;
 }) {
+  const [template, setTemplate] = useState<WhatsAppTemplate | null>(null);
+  useEffect(() => {
+    if (!campaignData.templateId) return;
+    let cancelled = false;
+    fetch('/api/whatsapp/templates?pageSize=1000', { cache: 'no-store' })
+      .then(response => response.json())
+      .then(data => { if (!cancelled) setTemplate(data.templates?.find((item: WhatsAppTemplate) => item.id === campaignData.templateId) ?? null); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [campaignData.templateId]);
+  const previewValues = Object.fromEntries((campaignData.whatsappConfig?.variableMappings ?? []).map((m: any) => [m.variable, m.fallbackValue || m.dataSource || 'Sample']));
   const typeLabel = (type: CampaignType) => ({ ONE_TIME: 'One-Time', RECURRING: 'Recurring', DRIP: 'Drip', TRIGGER_BASED: 'Trigger-Based' }[type] ?? type);
 
   return (
@@ -1143,9 +1208,24 @@ function StepReview({
         ]} />
         <ReviewCard title="Audience" icon={<Users className="h-5 w-5 text-purple-600" />} items={[
           { label: 'Segments', value: `${campaignData.segmentIds.length} selected` },
-          { label: 'Est. Reach', value: `${estimatedReach.toLocaleString()} customers` },
+          ...(audience ? [
+            { label: 'Will be messaged', value: audience.willSend.toLocaleString() },
+            { label: 'Skipped: opted out', value: audience.optedOut.toLocaleString() },
+            { label: 'Skipped: no valid number', value: audience.noPhone.toLocaleString() },
+            ...(audience.duplicates ? [{ label: 'Skipped: repeated number', value: audience.duplicates.toLocaleString() }] : []),
+          ] : [{ label: 'Will be messaged', value: audienceError ? `About ${estimatedReach.toLocaleString()} (${audienceError})` : 'Counting…' }]),
         ]} />
-        <ReviewCard title="Message" icon={<MessageSquare className="h-5 w-5 text-green-600" />} content={campaignData.messageContent.body || 'No message content'} />
+        {template ? (
+          <div className="rounded-xl border-2 border-gray-200 bg-white p-6 md:row-span-2">
+            <h5 className="mb-4 flex items-center gap-2 font-semibold text-gray-900"><MessageSquare className="h-5 w-5 text-green-600" />Message</h5>
+            <MobilePreview template={template} variableValues={previewValues} mediaUrl={campaignData.whatsappConfig?.mediaUrl} />
+            {template.buttons?.map((button, index) => (
+              <p key={button.id ?? index} className="mt-3 break-all text-xs text-gray-600"><strong>{button.text || button.label}</strong>: {button.url || button.phoneNumber || 'Quick reply'}</p>
+            ))}
+          </div>
+        ) : (
+          <ReviewCard title="Message" icon={<MessageSquare className="h-5 w-5 text-green-600" />} content={campaignData.messageContent.body || 'No message content'} />
+        )}
         <ReviewCard title="Schedule" icon={<Calendar className="h-5 w-5 text-orange-600" />} items={[
           { label: 'Type', value: campaignData.scheduleType === 'IMMEDIATE' ? 'Send Now' : campaignData.scheduleType === 'SCHEDULED' ? 'Scheduled' : 'Recurring' },
           ...(campaignData.scheduledAt ? [{ label: 'Date & Time', value: new Date(campaignData.scheduledAt).toLocaleString() }] : []),

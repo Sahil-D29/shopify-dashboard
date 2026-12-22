@@ -13,7 +13,7 @@ export type MetaTemplateComponent =
       type: 'HEADER';
       format: string;
       text?: string;
-      example?: { header_text: string[][] };
+      example?: { header_text?: string[][]; header_handle?: string[] };
     }
   | {
       type: 'BODY';
@@ -227,7 +227,12 @@ function buildComponents(template: WhatsAppTemplate): MetaTemplateComponent[] {
   const components: MetaTemplateComponent[] = [];
   const variableIndex = buildVariableIndex(template);
 
-  if (template.header?.content) {
+  const mediaType = template.header && template.header.type !== 'TEXT' ? template.header.type : undefined;
+  if (mediaType) {
+    // Never drop the header quietly: Meta would approve a template without the image.
+    if (!template.header?.handle) throw new Error(`Upload the ${mediaType.toLowerCase()} again before submitting this template.`);
+    components.push({ type: 'HEADER', format: mediaType, example: { header_handle: [template.header.handle] } });
+  } else if (template.header?.content) {
     const header = convertToNumericPlaceholders(template.header.content, template, variableIndex);
     const headerComponent: MetaTemplateComponent = {
       type: 'HEADER',

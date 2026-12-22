@@ -21,6 +21,7 @@ interface PatchPayload {
   content?: string;
   body?: string;
   footer?: string;
+  header?: WhatsAppTemplate['header'];
   variables?: string[];
   hasMediaHeader?: boolean;
   mediaType?: WhatsAppTemplate['mediaType'];
