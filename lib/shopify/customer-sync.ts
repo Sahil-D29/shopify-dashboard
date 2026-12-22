@@ -10,9 +10,12 @@
 import crypto from 'crypto';
 import { prisma } from '@/lib/prisma';
 import { decrypt, encrypt } from '@/lib/encryption';
+import { postTokenEndpoint, type ShopifyTokenResponse } from '@/lib/shopify/expiring-token';
 import { isValidPhone, normalizePhone } from '@/lib/whatsapp/normalize-phone';
 
 const API_VERSION = '2026-07';
+/** Access tokens last about an hour; renew when less than this is left. */
+const REFRESH_MARGIN_MS = 10 * 60 * 1000;
 const PAGE_SIZE = 250;
 /** Keeps one tick short, so campaigns and journeys on the same scheduler aren't held up. */
 const PAGES_PER_TICK = 3;
@@ -190,23 +193,51 @@ async function saveCustomers(storeId: string, nodes: ShopifyCustomerNode[]) {
   return { created, updated, skipped: nodes.length - phones.length };
 }
 
+/** Shopify only accepts expiring tokens, so the refresh token and expiry are kept with the access token. */
+export function packTokens(response: ShopifyTokenResponse): string {
+  if (!response.refresh_token || !response.expires_in) throw new Error('Shopify did not return a renewable token');
+  return encrypt(JSON.stringify({
+    access: response.access_token,
+    refresh: response.refresh_token,
+    expiresAt: Date.now() + response.expires_in * 1000,
+  }));
+}
+
+/** A usable token for one connection, renewed first when it is about to expire. */
+export async function customerSyncToken(sync: { id: string; accessToken: string | null; clientId: string; clientSecret: string }, shop: string): Promise<string> {
+  const saved = JSON.parse(decrypt(sync.accessToken!)) as { access: string; refresh: string; expiresAt: number };
+  if (saved.expiresAt - Date.now() > REFRESH_MARGIN_MS) return saved.access;
+  const response = await postTokenEndpoint(shop, {
+    client_id: sync.clientId,
+    client_secret: decrypt(sync.clientSecret),
+    grant_type: 'refresh_token',
+    refresh_token: saved.refresh,
+  });
+  // Conditional, so a reconnect that happened meanwhile isn't overwritten.
+  await prisma.shopifyCustomerSync.updateMany({
+    where: { id: sync.id, accessToken: sync.accessToken },
+    data: { accessToken: packTokens(response) },
+  });
+  return response.access_token;
+}
+
 /** Exchanges the install code, checks customer details are readable, and saves the connection. */
 export async function connectCustomerSync(app: CustomerSyncApp, code: string) {
-  const response = await fetch(`https://${app.shop}/admin/oauth/access_token`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({ client_id: app.clientId, client_secret: app.clientSecret, code }),
+  const response = await postTokenEndpoint(app.shop, {
+    client_id: app.clientId,
+    client_secret: app.clientSecret,
+    code,
+    expiring: '1',
   });
-  const json: any = await response.json().catch(() => ({}));
-  if (!response.ok || !json.access_token) throw new Error(`Shopify did not issue a token (HTTP ${response.status})`);
+  const accessToken = packTokens(response);
 
   // Read-only check on a few customers. The import itself waits for "Sync Shopify".
-  const sample = (await fetchCustomers(app.shop, json.access_token, { first: 50 })).nodes;
+  const sample = (await fetchCustomers(app.shop, response.access_token, { first: 50 })).nodes;
   const { status } = await prisma.shopifyCustomerSync.findUniqueOrThrow({ where: { storeId: app.storeId }, select: { status: true } });
   await prisma.shopifyCustomerSync.update({
     where: { storeId: app.storeId },
     data: {
-      accessToken: encrypt(json.access_token),
+      accessToken,
       lastError: null,
       // Reconnecting an import that was already running picks up where it stopped.
       status: status === 'SAVED' || status === 'CONNECTED' ? 'CONNECTED' : 'ACTIVE',
@@ -236,7 +267,7 @@ export async function runCustomerSyncTick() {
   for (const sync of syncs) {
     let { since, cursor, maxUpdatedAt, initialDoneAt } = sync;
     try {
-      const token = decrypt(sync.accessToken!);
+      const token = await customerSyncToken(sync, sync.store.shopifyDomain);
       for (let page = 0; page < PAGES_PER_TICK; page++) {
         const { nodes, pageInfo } = await fetchCustomers(sync.store.shopifyDomain, token, {
           first: PAGE_SIZE,
@@ -269,9 +300,10 @@ export async function runCustomerSyncTick() {
       const message = error instanceof Error ? error.message : String(error);
       console.error('[customer-sync] failed', { storeId: sync.storeId, message });
       // Only a rejected token needs a reconnect; anything else is retried on the next tick.
-      const rejected = /invalid api key or access token|not approved to access/i.test(message);
-      await prisma.shopifyCustomerSync.update({
-        where: { id: sync.id },
+      const rejected = /invalid api key or access token|not approved to access|token request failed \(40[01]\)/i.test(message);
+      await prisma.shopifyCustomerSync.updateMany({
+        // Skipped when the token was replaced during this run: the error is about the old one.
+        where: { id: sync.id, ...(rejected ? { accessToken: sync.accessToken } : {}) },
         data: { lastRunAt: new Date(), lastError: message.slice(0, 500), ...(rejected ? { status: 'ERROR' } : {}) },
       });
     }

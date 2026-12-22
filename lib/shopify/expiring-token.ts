@@ -63,7 +63,7 @@ export function tokenFields(response: ShopifyTokenResponse, now = Date.now()) {
   };
 }
 
-async function postTokenEndpoint(shop: string, params: Record<string, string>): Promise<ShopifyTokenResponse> {
+export async function postTokenEndpoint(shop: string, params: Record<string, string>): Promise<ShopifyTokenResponse> {
   const response = await fetch(`https://${shopHost(shop)}/admin/oauth/access_token`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },

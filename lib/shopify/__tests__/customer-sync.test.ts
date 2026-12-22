@@ -4,7 +4,10 @@ import crypto from 'node:crypto';
 import type { ShopifyCustomerNode } from '../customer-sync';
 
 process.env.ENCRYPTION_KEY ||= 'a'.repeat(64);
-const { customerPhone, mergeTags, verifyShopifyQuery } = require('../customer-sync') as typeof import('../customer-sync');
+let updates: any[] = [];
+(globalThis as any).prisma = { shopifyCustomerSync: { updateMany: async (args: any) => { updates.push(args); return { count: 1 }; } } };
+const { encrypt } = require('../../encryption') as typeof import('../../encryption');
+const { customerPhone, customerSyncToken, mergeTags, packTokens, verifyShopifyQuery } = require('../customer-sync') as typeof import('../customer-sync');
 
 const node = (over: Partial<ShopifyCustomerNode> = {}): ShopifyCustomerNode => ({
   id: 'gid://shopify/Customer/1', firstName: null, lastName: null, updatedAt: '2026-01-01T00:00:00Z', tags: [],
@@ -34,4 +37,31 @@ test('rejects a changed or unsigned Shopify query', () => {
   assert.equal(verifyShopifyQuery(params, 's'), true);
   params.set('shop', 'b.myshopify.com');
   assert.equal(verifyShopifyQuery(params, 's'), false);
+});
+
+test('renews a token close to expiry with the store\'s own app, and reuses a fresh one', async () => {
+  updates = [];
+  const calls: URLSearchParams[] = [];
+  const realFetch = globalThis.fetch;
+  (globalThis as any).fetch = async (_url: string, init: any) => {
+    calls.push(new URLSearchParams(init.body));
+    return new Response(JSON.stringify({ access_token: 'new', refresh_token: 'r2', expires_in: 3600 }));
+  };
+  try {
+    const sync = { id: 'c1', clientId: 'own-id', clientSecret: encrypt('own-secret'), accessToken: packTokens({ access_token: 'old', refresh_token: 'r1', expires_in: 60 }) };
+    assert.equal(await customerSyncToken(sync, 'a.myshopify.com'), 'new');
+    assert.deepEqual(
+      ['client_id', 'client_secret', 'refresh_token'].map(key => calls[0].get(key)),
+      ['own-id', 'own-secret', 'r1'],
+    );
+    assert.equal(updates[0].where.accessToken, sync.accessToken);
+    assert.equal(await customerSyncToken({ ...sync, accessToken: updates[0].data.accessToken }, 'a.myshopify.com'), 'new');
+    assert.equal(calls.length, 1);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('refuses a token Shopify will not let us renew', () => {
+  assert.throws(() => packTokens({ access_token: 'permanent' }), /renewable/);
 });

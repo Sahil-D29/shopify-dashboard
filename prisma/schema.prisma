@@ -2016,7 +2016,7 @@ model ShopifyCustomerSync {
   // This store's own Partner custom app, entered in Settings > Shop.
   clientId      String
   clientSecret  String // encrypted
-  accessToken   String? // encrypted, set once the app is installed
+  accessToken   String? // encrypted access + refresh token pair, set once the app is installed
   status        String    @default("SAVED") // SAVED (not installed) | CONNECTED (not started) | ACTIVE | ERROR
   // Paging: `since` is the updated_at lower bound, `cursor` the position inside that query,
   // `maxUpdatedAt` the newest customer seen, which becomes `since` once the last page is done.
