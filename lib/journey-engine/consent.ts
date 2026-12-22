@@ -133,6 +133,22 @@ async function resumeLatestConsentSuppressedEnrollment(storeId: string, contactI
   });
 }
 
+/** Contacts saved before a number was known have a key such as "email:…" in place of the phone. */
+const hasNoNumber = (phone: string) => /^(email:|nitro:|shopify_)/.test(phone);
+
+/**
+ * The contact a consent belongs to. Consent is for one number, so a contact with a different
+ * number never matches, even with the same email: people who share an email would otherwise get
+ * each other's opt-ins and opt-outs. Without a match on the number, a contact that has no number
+ * yet is used.
+ */
+export function pickConsentContact<T extends { id: string; phone: string }>(candidates: T[], phone: string, contactId?: string | null): T | null {
+  const preferred = [...candidates].sort((a, b) => Number(b.id === contactId) - Number(a.id === contactId));
+  return preferred.find(c => !hasNoNumber(c.phone) && normalizePhone(c.phone) === phone)
+    ?? preferred.find(c => hasNoNumber(c.phone))
+    ?? null;
+}
+
 export async function recordWhatsAppConsent(input: RecordWhatsAppConsentInput) {
   const phone = normalizePhone(input.phone);
   if (!isValidPhone(phone)) throw new Error('A valid WhatsApp phone number is required');
@@ -141,17 +157,17 @@ export async function recordWhatsAppConsent(input: RecordWhatsAppConsentInput) {
   const email = input.email?.trim().toLowerCase() || null;
 
   const result = await prisma.$transaction(async tx => {
-    const contact = await tx.contact.findFirst({
+    const candidates = await tx.contact.findMany({
       where: {
         storeId: input.storeId,
         OR: [
           ...(input.contactId ? [{ id: input.contactId }] : []),
-          { phone },
-          ...(input.phone !== phone ? [{ phone: input.phone }] : []),
+          { phone: { in: [...new Set([phone, `+${phone}`, input.phone])] } },
           ...(email ? [{ email }] : []),
         ],
       },
     });
+    const contact = pickConsentContact(candidates, phone, input.contactId);
     const currentAt = input.granted ? contact?.optOutAt : contact?.optInAt;
     const isCurrent = !currentAt || input.capturedAt >= currentAt;
     const consent = {
@@ -166,6 +182,7 @@ export async function recordWhatsAppConsent(input: RecordWhatsAppConsentInput) {
           where: { id: contact.id },
           data: {
             ...(email && !contact.email ? { email } : {}),
+            ...(hasNoNumber(contact.phone) ? { phone } : {}),
             ...(isCurrent ? {
               optInStatus: input.granted ? 'OPTED_IN' : 'OPTED_OUT',
               ...(input.granted ? { optInAt: input.capturedAt } : { optOutAt: input.capturedAt }),

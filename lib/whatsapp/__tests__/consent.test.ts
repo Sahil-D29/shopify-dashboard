@@ -18,6 +18,7 @@ test('explicit storefront consent records evidence and opts the contact in', asy
   const fake: any = {
     contact: {
       findFirst: async () => contact,
+      findMany: async () => [contact],
       update: async ({ data }: any) => {
         updates.push(data);
         return { ...contact, ...data };
@@ -53,5 +54,47 @@ test('explicit storefront consent records evidence and opts the contact in', asy
     assert.equal(audits[0].wordingVersion, 'cart-consent-v1');
   } finally {
     (globalThis as any).prisma = original;
+  }
+});
+
+test('an opt-out for one number never lands on someone else with the same email', async () => {
+  // lib/prisma keeps the client it first loaded, so swap that client's methods.
+  const prisma = (await import('../../prisma')).prisma as any;
+  const original = { ...prisma };
+  const updates: any[] = [];
+  const created: any[] = [];
+  let rows: any[] = [];
+  const base = { storeId: 'store-1', email: 'family@example.com', optInStatus: 'OPTED_IN', optInAt: null, optOutAt: null, metadata: {} };
+  const fake: any = {
+    contact: {
+      findMany: async () => rows,
+      update: async ({ where, data }: any) => { updates.push({ id: where.id, ...data }); return { ...base, ...data }; },
+      create: async ({ data }: any) => { created.push(data); return { id: 'new', ...data }; },
+    },
+    whatsAppConsentEvent: { create: async ({ data }: any) => data },
+    $transaction: async (callback: any) => callback(fake),
+  };
+  Object.assign(prisma, fake);
+  const stop = { storeId: 'store-1', phone: '919876543210', email: 'family@example.com', granted: false, source: 'whatsapp_inbound_keyword', capturedAt: new Date() };
+  try {
+    const { recordWhatsAppConsent } = await import('../../journey-engine/consent');
+
+    rows = [{ ...base, id: 'other', phone: '919811111111' }, { ...base, id: 'sender', phone: '+919876543210' }];
+    await recordWhatsAppConsent(stop);
+    assert.deepEqual(updates.map(u => [u.id, u.optInStatus, u.phone]), [['sender', 'OPTED_OUT', undefined]]);
+
+    // Only the other person exists, even if a caller passes their id: the sender gets a contact of their own.
+    updates.length = 0;
+    rows = [{ ...base, id: 'other', phone: '919811111111' }];
+    await recordWhatsAppConsent({ ...stop, contactId: 'other' });
+    assert.equal(updates.length, 0);
+    assert.deepEqual([created[0].phone, created[0].optInStatus], ['919876543210', 'OPTED_OUT']);
+
+    // A contact without a number yet is the same customer, and gets the number.
+    rows = [{ ...base, id: 'other', phone: '919811111111' }, { ...base, id: 'no-number', phone: 'email:family@example.com' }];
+    await recordWhatsAppConsent(stop);
+    assert.deepEqual(updates.map(u => [u.id, u.phone]), [['no-number', '919876543210']]);
+  } finally {
+    Object.assign(prisma, original);
   }
 });

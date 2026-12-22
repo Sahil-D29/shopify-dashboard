@@ -18,6 +18,7 @@ function fakePrisma(optInStatus: string, phone = '919876543210') {
   const fake: any = {
     contact: {
       findFirst: async () => contact,
+      findMany: async () => [contact],
       update: async ({ data }: any) => { updates.push(data); return { ...contact, ...data }; },
       create: async ({ data }: any) => ({ id: 'created', ...data }),
     },
