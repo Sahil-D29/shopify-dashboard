@@ -277,10 +277,8 @@ export default function TemplatePickerModal({
                 </span>
               ) : null}
             </div>
-            <div className="flex min-h-0 flex-1 items-start justify-center overflow-y-auto p-4">
-              <div className="origin-top scale-90">
-                <MobilePreview template={activeTemplate} variableValues={activeTemplate?.sampleValues} />
-              </div>
+            <div className="min-h-0 flex-1 p-4">
+              <MobilePreview fit template={activeTemplate} variableValues={activeTemplate?.sampleValues} />
             </div>
           </div>
         </div>

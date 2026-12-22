@@ -10,6 +10,8 @@ interface MobilePreviewProps {
   variableValues?: Record<string, string>;
   /** Header image chosen for this send; otherwise the approved one is shown. */
   mediaUrl?: string;
+  /** Shrink to the height of the container, for dialogs. */
+  fit?: boolean;
 }
 
 // Authentic WhatsApp light-mode chat wallpaper: warm beige with a faint doodle tile.
@@ -161,11 +163,11 @@ const formatSegments = (
   return segments;
 };
 
-/** Phone of a fixed size; a long message scrolls inside it. */
-function PhoneFrame({ children }: { children: ReactNode }) {
+/** Phone of a fixed size; a long message scrolls inside it. `fit` shrinks it to the height of its container. */
+function PhoneFrame({ children, fit }: { children: ReactNode; fit?: boolean }) {
   return (
-    <div className="mx-auto w-[290px] max-w-full rounded-[40px] bg-[#111] p-[10px] shadow-[0_18px_40px_-18px_rgba(0,0,0,0.45)]">
-      <div className="relative h-[540px] overflow-hidden rounded-[30px]" style={chatAreaStyle}>
+    <div className={`mx-auto box-border w-[290px] max-w-full rounded-[40px] bg-[#111] p-[10px] shadow-[0_18px_40px_-18px_rgba(0,0,0,0.45)] ${fit ? 'h-full max-h-[560px]' : 'h-[560px]'}`}>
+      <div className="relative h-full overflow-hidden rounded-[30px]" style={chatAreaStyle}>
         {children}
       </div>
     </div>
@@ -180,10 +182,10 @@ const buttonIcon = (type?: string) => {
 };
 
 /** One WhatsApp message card: header, text, footer and buttons together, as the customer sees it. */
-export function MobilePreview({ template, variableValues, mediaUrl }: MobilePreviewProps) {
+export function MobilePreview({ template, variableValues, mediaUrl, fit }: MobilePreviewProps) {
   if (!template) {
     return (
-      <PhoneFrame>
+      <PhoneFrame fit={fit}>
         <p className="flex h-full items-center justify-center px-10 text-center text-sm text-gray-500">
           Select a template to preview how it looks in WhatsApp.
         </p>
@@ -197,7 +199,7 @@ export function MobilePreview({ template, variableValues, mediaUrl }: MobilePrev
   const MediaIcon = header?.type === 'VIDEO' ? Video : header?.type === 'DOCUMENT' ? FileText : ImageIcon;
 
   return (
-    <PhoneFrame>
+    <PhoneFrame fit={fit}>
       <div
         tabIndex={0}
         role="region"
