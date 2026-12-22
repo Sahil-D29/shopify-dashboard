@@ -98,3 +98,21 @@ test('an opt-out for one number never lands on someone else with the same email'
     Object.assign(prisma, original);
   }
 });
+
+test('a journey never messages someone else who shares the email', async () => {
+  const { pickOptedInRecipient } = await import('../../journey-engine/consent');
+  const contact = (id: string, phone: string, optInStatus: string, shopifyCustomerId: string | null = null) => ({ id, phone, optInStatus, shopifyCustomerId });
+  const pick = (candidates: ReturnType<typeof contact>[], recipient: { id: string; phone?: string }) => pickOptedInRecipient(candidates, recipient)?.id ?? null;
+  const family = contact('family', '919811111111', 'OPTED_IN');
+  const shopper = { id: 'x', phone: '+91 98765 43210' };
+
+  assert.equal(pick([family, contact('own', '919876543210', 'OPTED_OUT')], shopper), null);
+  assert.equal(pick([family, contact('own', '+919876543210', 'OPTED_IN')], shopper), 'own');
+  assert.equal(pick([family], shopper), null);
+  // The same customer's own record still works when the event has a number we don't know.
+  assert.equal(pick([contact('own', '919822222222', 'OPTED_IN', 'shopify-1')], { id: 'shopify-1', phone: '919876543210' }), 'own');
+  // Email only: fine for one number, never a guess between two, never a contact without a number.
+  assert.equal(pick([family], { id: 'x' }), 'family');
+  assert.equal(pick([family, contact('own', '919876543210', 'OPTED_OUT')], { id: 'x' }), null);
+  assert.equal(pick([contact('none', 'email:family@example.com', 'OPTED_IN')], { id: 'x' }), null);
+});

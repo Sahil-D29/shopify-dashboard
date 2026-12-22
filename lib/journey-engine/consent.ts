@@ -8,22 +8,55 @@ interface JourneyRecipient {
   email?: string | null;
 }
 
+/** Contacts saved before a number was known have a key such as "email:…" in place of the phone. */
+const hasNoNumber = (phone: string) => /^(email:|nitro:|shopify_)/.test(phone);
+
+interface RecipientCandidate {
+  id: string;
+  phone: string;
+  optInStatus: string;
+  shopifyCustomerId: string | null;
+}
+
+/**
+ * Who a journey may message for this customer, or null for nobody.
+ *
+ * The customer's own number decides: if we know it and it isn't opted in, nobody is messaged.
+ * Someone else with the same email is never used in its place. Email only counts when there is
+ * no phone to go by and it belongs to a single number.
+ */
+export function pickOptedInRecipient<T extends RecipientCandidate>(candidates: T[], recipient: JourneyRecipient): T | null {
+  const reachable = candidates.filter(c => !hasNoNumber(c.phone) && isValidPhone(c.phone));
+  const optedIn = (matches: T[]) =>
+    matches.some(c => c.optInStatus === 'OPTED_OUT') ? null : matches.find(c => c.optInStatus === 'OPTED_IN') ?? null;
+
+  const phone = normalizePhone(recipient.phone ?? '');
+  const sameNumber = phone ? reachable.filter(c => normalizePhone(c.phone) === phone) : [];
+  if (sameNumber.length) return optedIn(sameNumber);
+
+  const sameCustomer = reachable.filter(c => c.id === recipient.id || c.shopifyCustomerId === recipient.id);
+  if (sameCustomer.length) return optedIn(sameCustomer);
+
+  if (phone || new Set(reachable.map(c => normalizePhone(c.phone))).size !== 1) return null;
+  return optedIn(reachable);
+}
+
 export async function resolveOptedInWhatsAppRecipient(storeId: string, recipient: JourneyRecipient) {
   const phone = normalizePhone(recipient.phone ?? '');
-  const contact = await prisma.contact.findFirst({
+  const candidates = await prisma.contact.findMany({
     where: {
       storeId,
-      optInStatus: 'OPTED_IN',
       OR: [
         { id: recipient.id },
         { shopifyCustomerId: recipient.id },
-        ...(recipient.email ? [{ email: recipient.email }] : []),
-        ...(phone ? [{ phone }, { phone: recipient.phone! }] : []),
+        ...(phone ? [{ phone: { in: [...new Set([phone, `+${phone}`, recipient.phone!])] } }] : []),
+        ...(!phone && recipient.email ? [{ email: recipient.email }] : []),
       ],
     },
-    select: { id: true, phone: true, email: true, name: true },
+    select: { id: true, phone: true, email: true, name: true, optInStatus: true, shopifyCustomerId: true },
   });
-  if (!contact?.phone) return null;
+  const contact = pickOptedInRecipient(candidates, recipient);
+  if (!contact) return null;
   return {
     id: contact.id,
     phone: contact.phone,
@@ -132,9 +165,6 @@ async function resumeLatestConsentSuppressedEnrollment(storeId: string, contactI
     });
   });
 }
-
-/** Contacts saved before a number was known have a key such as "email:…" in place of the phone. */
-const hasNoNumber = (phone: string) => /^(email:|nitro:|shopify_)/.test(phone);
 
 /**
  * The contact a consent belongs to. Consent is for one number, so a contact with a different

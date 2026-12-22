@@ -119,12 +119,11 @@ test('purchase lookup uses tenant credentials, handles missing tokens conservati
 
 test('live WhatsApp journeys resolve only store-scoped opted-in contacts and recheck consent', async () => {
   const { prisma } = await import('../../prisma');
-  const original = prisma.contact.findFirst;
+  const original = prisma.contact.findMany;
   let optedIn = true;
-  prisma.contact.findFirst = (async ({ where }: any) => {
+  prisma.contact.findMany = (async ({ where }: any) => {
     assert.equal(where.storeId, 'store-1');
-    assert.equal(where.optInStatus, 'OPTED_IN');
-    return optedIn ? { id: 'contact-1', phone: '917827718504', email: 'sahil@example.test', name: 'Sahil' } : null;
+    return [{ id: 'contact-1', phone: '917827718504', email: 'sahil@example.test', name: 'Sahil', optInStatus: optedIn ? 'OPTED_IN' : 'PENDING', shopifyCustomerId: null }];
   }) as any;
   try {
     const { resolveOptedInWhatsAppRecipient } = await import('../../journey-engine/consent');
@@ -134,6 +133,6 @@ test('live WhatsApp journeys resolve only store-scoped opted-in contacts and rec
     optedIn = false;
     assert.equal(await resolveOptedInWhatsAppRecipient('store-1', { id: 'shopify-1', phone: '+91 78277 18504' }), null);
   } finally {
-    prisma.contact.findFirst = original;
+    prisma.contact.findMany = original;
   }
 });
