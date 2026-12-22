@@ -64,21 +64,18 @@ export async function GET(request: NextRequest) {
       where.tags = { array_contains: [tag] };
     }
 
-    const [contacts, total, optedInCount, optedOutCount, pendingCount] = await Promise.all([
+    // The cards count the same contacts as the list, so they follow every filter.
+    const [contacts, statusCounts] = await Promise.all([
       prisma.contact.findMany({
         where: where as any,
         orderBy: { [sortBy]: sortOrder },
         skip: (page - 1) * limit,
         take: limit,
       }),
-      prisma.contact.count({ where: where as any }),
-      prisma.contact.count({ where: { storeId, optInStatus: 'OPTED_IN' } }),
-      prisma.contact.count({ where: { storeId, optInStatus: 'OPTED_OUT' } }),
-      prisma.contact.count({ where: { storeId, optInStatus: 'PENDING' } }),
+      prisma.contact.groupBy({ by: ['optInStatus'], where: where as any, _count: { _all: true } }),
     ]);
-
-    // Total contacts for this store (unfiltered)
-    const totalContacts = await prisma.contact.count({ where: { storeId } });
+    const countOf = (status: string) => statusCounts.find(s => s.optInStatus === status)?._count._all ?? 0;
+    const total = statusCounts.reduce((sum, s) => sum + s._count._all, 0);
 
     return NextResponse.json({
       contacts,
@@ -89,10 +86,10 @@ export async function GET(request: NextRequest) {
         totalPages: Math.ceil(total / limit),
       },
       stats: {
-        total: totalContacts,
-        optedIn: optedInCount,
-        optedOut: optedOutCount,
-        pending: pendingCount,
+        total,
+        optedIn: countOf('OPTED_IN'),
+        optedOut: countOf('OPTED_OUT'),
+        pending: countOf('PENDING'),
       },
     });
   } catch (error) {

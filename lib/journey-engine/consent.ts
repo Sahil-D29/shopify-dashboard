@@ -9,7 +9,7 @@ interface JourneyRecipient {
 }
 
 /** Contacts saved before a number was known have a key such as "email:…" in place of the phone. */
-const hasNoNumber = (phone: string) => /^(email:|nitro:|shopify_)/.test(phone);
+export const hasNoNumber = (phone: string) => /^(email:|nitro:|shopify_)/.test(phone);
 
 interface RecipientCandidate {
   id: string;

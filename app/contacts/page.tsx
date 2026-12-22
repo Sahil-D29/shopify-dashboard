@@ -62,6 +62,7 @@ export default function ContactsPage() {
   const [showImportCSV, setShowImportCSV] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [updatingConsent, setUpdatingConsent] = useState(false);
   const [exporting, setExporting] = useState<'all' | 'selected' | null>(null);
 
   const searchTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -255,7 +256,13 @@ export default function ContactsPage() {
     }
   };
 
-  const handleBulkOptOut = async () => {
+  const handleBulkConsent = async (action: 'opt_in' | 'opt_out') => {
+    if (action === 'opt_in') {
+      const optedOut = contacts.filter(c => selectedIds.has(c.id) && c.optInStatus === 'OPTED_OUT').length;
+      const warning = optedOut ? `\n\n${optedOut} of them opted out earlier.` : '';
+      if (!confirm(`Mark ${selectedIds.size} contact(s) as opted in? Only do this if they agreed to get WhatsApp messages from you.${warning}`)) return;
+    }
+    setUpdatingConsent(true);
     try {
       const bulkHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
       if (currentStore?.id) bulkHeaders['x-store-id'] = currentStore.id;
@@ -263,14 +270,18 @@ export default function ContactsPage() {
         method: 'POST',
         credentials: 'include',
         headers: bulkHeaders,
-        body: JSON.stringify({ action: 'optOut', contactIds: Array.from(selectedIds) }),
+        body: JSON.stringify({ action, contactIds: Array.from(selectedIds) }),
       });
-      if (res.ok) {
-        setSelectedIds(new Set());
-        loadContacts();
-      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Could not update the contacts');
+      const skipped = data.skipped ? `, ${data.skipped} skipped without a valid phone number` : '';
+      toast.success(`${data.updated} contact(s) marked as opted ${action === 'opt_in' ? 'in' : 'out'}${skipped}`);
+      setSelectedIds(new Set());
+      loadContacts();
     } catch (error) {
-      console.error('Bulk opt-out failed:', error);
+      toast.error(error instanceof Error ? error.message : 'Could not update the contacts');
+    } finally {
+      setUpdatingConsent(false);
     }
   };
 
@@ -367,7 +378,7 @@ export default function ContactsPage() {
           <div className="flex items-center justify-between mb-2">
             <UserCheck className="w-8 h-8 opacity-80" />
           </div>
-          <div className="text-3xl font-bold">{stats.optedIn}</div>
+          <div className="text-3xl font-bold">{stats.optedIn.toLocaleString()}</div>
           <div className="text-sm opacity-90">Opted In</div>
         </div>
 
@@ -375,7 +386,7 @@ export default function ContactsPage() {
           <div className="flex items-center justify-between mb-2">
             <UserX className="w-8 h-8 opacity-80" />
           </div>
-          <div className="text-3xl font-bold">{stats.optedOut}</div>
+          <div className="text-3xl font-bold">{stats.optedOut.toLocaleString()}</div>
           <div className="text-sm opacity-90">Opted Out</div>
         </div>
 
@@ -383,7 +394,7 @@ export default function ContactsPage() {
           <div className="flex items-center justify-between mb-2">
             <Clock className="w-8 h-8 opacity-80" />
           </div>
-          <div className="text-3xl font-bold">{stats.pending}</div>
+          <div className="text-3xl font-bold">{stats.pending.toLocaleString()}</div>
           <div className="text-sm opacity-90">Pending</div>
         </div>
       </div>
@@ -459,7 +470,11 @@ export default function ContactsPage() {
               <Tag className="w-4 h-4 mr-1" />
               Tag
             </Button>
-            <Button variant="outline" size="sm" onClick={handleBulkOptOut}>
+            <Button variant="outline" size="sm" onClick={() => handleBulkConsent('opt_in')} disabled={updatingConsent}>
+              <UserCheck className="w-4 h-4 mr-1" />
+              Opt In
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => handleBulkConsent('opt_out')} disabled={updatingConsent}>
               <UserMinus className="w-4 h-4 mr-1" />
               Opt Out
             </Button>
