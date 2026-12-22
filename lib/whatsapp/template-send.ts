@@ -130,7 +130,7 @@ export async function sendTemplate(
   if (tracking) {
     try {
       const buttons = (resolvedDefinition.components ?? []).find((c: { type?: string }) => String(c.type).toUpperCase() === 'BUTTONS') as { buttons?: Array<{ type?: string; url?: string }> } | undefined;
-      linkIds = await trackTemplatePayload(template as never, buttons?.buttons ?? [], { ...tracking, storeId, phone: formattedPhone });
+      linkIds = await trackTemplatePayload(template as never, buttons?.buttons ?? [], { utm: input.utm, contentName: resolvedDefinition.name, ...tracking, storeId, phone: formattedPhone });
     } catch (error) {
       console.warn('[template-send] link tracking failed, sending untracked:', error);
     }

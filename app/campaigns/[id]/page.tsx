@@ -225,13 +225,15 @@ export default function CampaignDetailPage() {
     sentRate: 0, deliveryRate: 0, readRate: 0, clickRate: 0, failureRate: 0,
   };
   const urlButtons = (template?.buttons ?? []).filter(button => button.url);
-  const clicksUntracked = stats.clicked === 0 && urlButtons.length > 0 && urlButtons.every(button => !button.url!.includes('{{'));
+  // Meta doesn't report taps on link buttons; orders are found through the tags in the link.
+  const clicksUntracked = stats.clicked === 0 && urlButtons.length > 0;
+  const ordersUntracked = stats.orders === 0 && urlButtons.length > 0 && urlButtons.every(button => !button.url!.includes('{{'));
   const tiles = [
     { label: 'Audience', value: stats.toSend.toLocaleString(), note: `${stats.sent.toLocaleString()} accepted by WhatsApp`, icon: Users, tone: 'text-gray-500' },
     { label: 'Delivered', value: stats.delivered.toLocaleString(), note: `${stats.deliveryRate}% of accepted`, icon: CheckCircle2, tone: 'text-green-600' },
     { label: 'Read', value: stats.read.toLocaleString(), note: `${stats.readRate}% of delivered`, icon: Eye, tone: 'text-blue-600' },
-    { label: 'Clicked', value: clicksUntracked ? '–' : stats.clicked.toLocaleString(), note: clicksUntracked ? 'Not tracked: fixed link' : `${stats.clickRate}% of delivered`, icon: MousePointer, tone: 'text-purple-600' },
-    { label: 'Orders', value: clicksUntracked && !stats.orders ? '–' : stats.orders.toLocaleString(), note: clicksUntracked && !stats.orders ? 'Not tracked: fixed link' : `${rupees(stats.revenue)} revenue`, icon: ShoppingCart, tone: 'text-orange-600' },
+    { label: 'Clicked', value: clicksUntracked ? '–' : stats.clicked.toLocaleString(), note: clicksUntracked ? 'Not reported by WhatsApp' : `${stats.clickRate}% of delivered`, icon: MousePointer, tone: 'text-purple-600' },
+    { label: 'Orders', value: ordersUntracked ? '–' : stats.orders.toLocaleString(), note: ordersUntracked ? 'Not tracked: fixed link' : `${rupees(stats.revenue)} revenue`, icon: ShoppingCart, tone: 'text-orange-600' },
     { label: 'Failed', value: stats.failed.toLocaleString(), note: `${stats.failureRate}% of audience`, icon: XCircle, tone: stats.failed ? 'text-red-600' : 'text-gray-500' },
   ];
 
@@ -461,7 +463,7 @@ export default function CampaignDetailPage() {
           ))}
         </dl>
         {clicksUntracked ? (
-          <p className="mt-5 text-xs text-gray-500">The button link is fixed inside the approved template, so WhatsApp doesn’t tell us who tapped it. Clicks and orders need a template whose button link ends in a variable.</p>
+          <p className="mt-5 text-xs text-gray-500">{ordersUntracked ? 'The button link is fixed inside the approved template, so it can’t carry UTM tags and orders can’t be credited. Create a template with “Add UTM tags to this link” ticked.' : 'WhatsApp doesn’t report taps on link buttons. Visits show in your store’s analytics under the UTM campaign, and orders are counted here.'}</p>
         ) : null}
       </section>
 

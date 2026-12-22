@@ -45,7 +45,8 @@ export interface TemplateComponentMapping {
   dataSource: VariableDataSource;
   property: string;
   fallbackValue?: string;
-  mode?: 'field' | 'expression';
+  /** static: the same link (in `expression`) for everyone. */
+  mode?: 'field' | 'expression' | 'static';
   expression?: string;
   approvedPrefix?: string;
   validationStatus?: 'valid' | 'invalid' | 'unverified';
@@ -199,6 +200,8 @@ export interface WhatsAppActionConfig {
   failureHandling: FailureHandlingConfig;
   skipIfOptedOut: boolean;
   buttonActions?: Record<string, string>;
+  /** UTM values changed by the user; missing ones use the defaults. */
+  utm?: import('@/lib/links/utm').UtmSettings;
   componentMappings?: TemplateComponentMapping[];
   useCheckoutRecoveryUrl?: boolean;
   templateDefinition?: WhatsAppTemplate;

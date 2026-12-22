@@ -1,5 +1,6 @@
 import { issue, SendValidationError } from './issues';
 import type { TemplateComponentMapping } from '@/lib/types/whatsapp-config';
+import type { UtmSettings } from '@/lib/links/utm';
 
 export interface MetaTemplateDefinition {
   id: string;
@@ -23,6 +24,8 @@ export interface TemplateInput {
   buttonActions?: Record<string, string>;
   componentMappings?: TemplateComponentMapping[];
   components?: any[];
+  /** UTM values for links in this message; blanks use the defaults. */
+  utm?: UtmSettings | null;
 }
 const token = (key: string) => key.replace(/^\{\{|\}\}$/g, '').trim();
 const tokens = (text = '') => {
@@ -87,6 +90,7 @@ export function buildTemplatePayload(template: MetaTemplateDefinition, input: Te
             ?? supplied.find(c => c.type === 'button' && String(c.index) === String(index))?.parameters?.[0]?.text;
           const prefix = button.url?.split('{{')[0] ?? '';
           if (value?.startsWith(prefix) && prefix) value = value.slice(prefix.length);
+          if (/^https?:\/\//i.test(value ?? '')) errors.push(issue('INVALID_BUTTON_LINK', `The link for button ${index + 1} must start with ${prefix}, the website approved in the template.`, `buttonActions.${index}`));
           const mappedAtRuntime = input.componentMappings?.some(mapping =>
             mapping.component === 'BUTTON' && mapping.componentIndex === index &&
             ((mapping.mode ?? 'field') === 'field' ? Boolean(mapping.property) : Boolean(mapping.expression))

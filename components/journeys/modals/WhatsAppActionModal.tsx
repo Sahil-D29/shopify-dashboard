@@ -39,7 +39,7 @@ import { Step5TestValidate } from "@/components/journeys/nodes/whatsapp/Step5Tes
 import { UnifiedWhatsAppConfig } from "@/components/journeys/nodes/whatsapp/UnifiedWhatsAppConfig";
 import { normalizeVariableToken, renderTemplateWithVariables } from "@/lib/whatsapp/template-utils";
 import { validateStep2 } from "@/lib/whatsapp/step2Validator";
-// UTM Builder is now inside UnifiedWhatsAppConfig
+import { defaultUtm, resolveUtm } from "@/lib/links/utm";
 
 import type {
   FailureHandlingConfig,
@@ -200,6 +200,8 @@ export type StepId = "template" | "variables" | "delivery" | "exitPaths" | "prev
 interface WhatsAppActionModalProps {
   open: boolean;
   journeyId: string;
+  /** Default utm_campaign for links in this message. */
+  journeyName?: string;
   nodeId?: string;
   initialConfig?: WhatsAppActionConfig | null;
   onClose: () => void;
@@ -467,6 +469,7 @@ function deriveButtonActions(buttons: TemplateButton[] | undefined, existing: Re
 export default function WhatsAppActionModal({
   open,
   journeyId,
+  journeyName,
   nodeId,
   initialConfig,
   onClose,
@@ -803,6 +806,8 @@ export default function WhatsAppActionModal({
       variableMappings: buildMappingsForTemplate(template, prev.variableMappings, dataSources),
       bodyFields: buildBodyFieldsForTemplate(template),
       templateDefinition: template,
+      // Button links belong to the previous template.
+      ...(prev.templateId && prev.templateId !== template.id ? { buttonActions: {}, componentMappings: [], useCheckoutRecoveryUrl: undefined } : {}),
     }));
     if (activeStepIndex === 0 && steps.length > 1) {
       setActiveStepIndex(1);
@@ -1125,6 +1130,7 @@ export default function WhatsAppActionModal({
           body_fields: bodyFieldsPayload ?? bodyFields,
           render_preview: true,
           button_actions: derivedButtonActions,
+          utm: resolveUtm(config.utm, defaultUtm(journeyName || 'whatsapp', selectedTemplate.name)),
           media: config.useDynamicMedia
             ? { type: selectedTemplate.mediaType ?? "IMAGE", dynamic: true }
             : config.mediaUrl
@@ -1307,6 +1313,7 @@ export default function WhatsAppActionModal({
         // Unified single-step configuration (CleverTap-style)
         return (
           <UnifiedWhatsAppConfig
+            sourceName={journeyName}
             templates={templates}
             templatesLoading={templatesLoading || loadingTemplateDetail}
             selectedTemplate={selectedTemplate}

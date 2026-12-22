@@ -40,7 +40,7 @@ export async function sendWithSmartWindow(params: {
     let linkIds: string[] = [];
     if (params.tracking) {
       try {
-        const tracked = await trackTextLinks(body, { ...params.tracking, storeId: params.storeId, phone: params.phone, contactId: params.contactId });
+        const tracked = await trackTextLinks(body, { utm: params.templateInput?.utm, contentName: params.templateName, ...params.tracking, storeId: params.storeId, phone: params.phone, contactId: params.contactId });
         body = tracked.text;
         linkIds = tracked.linkIds;
       } catch (error) {

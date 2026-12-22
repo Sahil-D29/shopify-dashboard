@@ -9,6 +9,7 @@ import TemplatePreview from './TemplatePreview';
 import { CreateTemplateRequest, TemplateCategory, HeaderType, ButtonType, WhatsAppTemplate } from '@/lib/types/template';
 import { TemplateValidator } from '@/lib/utils/template-validator';
 import { validateDynamicUrlButton } from '@/lib/whatsapp/template-submission';
+import { isTaggableButton, taggableButton } from '@/lib/links/utm';
 import { useTenant } from '@/lib/tenant/tenant-context';
 import { X, Plus, Trash2, Eye, Bold, Italic, Code, Smile, Image as ImageIcon, Video, FileText } from 'lucide-react';
 import EmojiPicker from 'emoji-picker-react';
@@ -469,11 +470,15 @@ export default function CreateTemplateModal({ open, onClose, onCreated, editTemp
       alert('Maximum 3 buttons allowed');
       return;
     }
-    setButtons([...buttons, { type: 'URL', text: '', url: '' }]);
+    setButtons([...buttons, { type: 'URL', text: '', url: '{{1}}', urlExample: '' }]);
   };
 
   const removeButton = (index: number) => {
     setButtons(buttons.filter((_, i) => i !== index));
+  };
+
+  const setButtonLink = (index: number, link: string, tagged: boolean) => {
+    setButtons(buttons.map((button, i) => i === index ? { ...button, ...(tagged ? taggableButton(link) : { url: link, urlExample: undefined }) } : button));
   };
 
   const updateButton = (index: number, field: string, value: string) => {
@@ -988,16 +993,31 @@ export default function CreateTemplateModal({ open, onClose, onCreated, editTemp
                           {button.type === 'URL' && (
                             <div className="space-y-3">
                               <Input
-                                value={button.url || ''}
-                                onChange={(e) => updateButton(idx, 'url', e.target.value)}
-                                placeholder="https://example.com or https://example.com/{{1}}"
+                                value={(isTaggableButton(button.url) ? button.urlExample : button.url) || ''}
+                                onChange={(e) => isTaggableButton(button.url) ? setButtonLink(idx, e.target.value, true) : updateButton(idx, 'url', e.target.value)}
+                                aria-label="Button link"
+                                placeholder="https://yourstore.com/collections/sale"
                                 className="text-base"
                               />
+                              {(isTaggableButton(button.url) || !button.url?.includes('{{')) && (
+                                <label className="flex items-start gap-2 text-sm text-gray-700">
+                                  <input
+                                    type="checkbox"
+                                    className="mt-1"
+                                    checked={isTaggableButton(button.url)}
+                                    onChange={(e) => setButtonLink(idx, (isTaggableButton(button.url) ? button.urlExample : button.url) || '', e.target.checked)}
+                                  />
+                                  <span>Add UTM tags to this link <span className="block text-xs text-gray-500">Also lets you change the page for each campaign. Without it, Meta locks the link and orders can&apos;t be tracked from it.</span></span>
+                                </label>
+                              )}
                               {errors[`button_${idx}_url`] && (
                                 <p className="text-sm text-red-600">{errors[`button_${idx}_url`]}</p>
                               )}
+                              {isTaggableButton(button.url) && errors[`button_${idx}_urlExample`] && (
+                                <p className="text-sm text-red-600">Enter a full link with a page, such as https://yourstore.com/collections/all.</p>
+                              )}
 
-                              {button.url?.includes('{{') && (
+                              {button.url?.includes('{{') && !isTaggableButton(button.url) && (
                                 <div className="rounded-lg border border-blue-200 bg-blue-50 p-3">
                                   <Label
                                     htmlFor={`button-${idx}-url-example`}

@@ -38,6 +38,8 @@ import type {
 import type { CustomerSegment } from '@/lib/types/segment';
 import type { WhatsAppTemplate } from '@/lib/types/whatsapp-config';
 import { UnifiedWhatsAppConfig } from '@/components/journeys/nodes/whatsapp/UnifiedWhatsAppConfig';
+import { dynamicUrlParameters } from '@/lib/whatsapp/template-runtime';
+import { defaultUtm, resolveUtm, tagUrl } from '@/lib/links/utm';
 import { AdvancedWhatsAppSettings } from '@/components/campaigns/AdvancedWhatsAppSettings';
 import { MobilePreview } from '@/components/journeys/MobilePreview';
 import TemplatePickerModal from '@/components/campaigns/TemplatePickerModal';
@@ -835,7 +837,8 @@ function StepMessage({ campaignData, setCampaignData }: { campaignData: Campaign
         mediaId: undefined,
         mediaPreview: undefined,
         mediaFileName: undefined,
-        buttonActions: undefined,
+        // Start from the link approved with the template; it can be changed for this campaign.
+        buttonActions: Object.fromEntries(dynamicUrlParameters(template).filter(link => link.example).map(link => [String(link.componentIndex), link.example!])),
       },
     }));
   };
@@ -856,6 +859,7 @@ function StepMessage({ campaignData, setCampaignData }: { campaignData: Campaign
         mediaUrl: campaignData.whatsappConfig?.mediaUrl,
         mediaId: campaignData.whatsappConfig?.mediaId,
         buttonActions: (campaignData.whatsappConfig as any)?.buttonActions,
+        utm: resolveUtm((campaignData.whatsappConfig as any)?.utm, defaultUtm(campaignData.name || 'whatsapp')),
       }),
     });
     if (!res.ok) {
@@ -927,11 +931,11 @@ function StepMessage({ campaignData, setCampaignData }: { campaignData: Campaign
           <MessageSquare className="h-5 w-5 text-blue-600" />
           <h4 className="font-semibold text-gray-900">Message</h4>
         </div>
-        <UnifiedWhatsAppConfig allowMediaUpload onConfigChange={handleConfigChange} templates={templates} templatesLoading={templatesLoading} selectedTemplate={selectedTemplate} config={whatsappConfig} bodyFields={bodyFields} variableMappings={variableMappings} variablePreview={variablePreview} onTemplateSelect={handleTemplateSelect} onBodyFieldChange={(f) => { setBodyFields(f); handleConfigChange({ bodyFields: f }); }} onVariableMappingsChange={(m) => { setVariableMappings(m); handleConfigChange({ variableMappings: m }); }} onSendTest={handleSendTest} dataSources={[]} triggerContext="generic" validationErrors={[]} />
+        <UnifiedWhatsAppConfig allowMediaUpload sourceName={campaignData.name} onConfigChange={handleConfigChange} templates={templates} templatesLoading={templatesLoading} selectedTemplate={selectedTemplate} config={whatsappConfig} bodyFields={bodyFields} variableMappings={variableMappings} variablePreview={variablePreview} onTemplateSelect={handleTemplateSelect} onBodyFieldChange={(f) => { setBodyFields(f); handleConfigChange({ bodyFields: f }); }} onVariableMappingsChange={(m) => { setVariableMappings(m); handleConfigChange({ variableMappings: m }); }} onSendTest={handleSendTest} dataSources={[]} triggerContext="generic" validationErrors={[]} />
       </div>
 
       {/* ─── Advanced (Delivery + Validate) ─── */}
-      <TemplateRuntimeFields template={selectedTemplate} config={campaignData.whatsappConfig ?? {}} onChange={handleConfigChange} />
+      <TemplateRuntimeFields hideButtons template={selectedTemplate} config={campaignData.whatsappConfig ?? {}} onChange={handleConfigChange} />
       <AdvancedWhatsAppSettings config={whatsappConfig} selectedTemplate={selectedTemplate} bodyFields={bodyFields} variableMappings={variableMappings} variablePreview={variablePreview} onConfigChange={handleConfigChange} onBodyFieldChange={(f) => { setBodyFields(f); handleConfigChange({ bodyFields: f }); }} onVariableMappingsChange={(m) => { setVariableMappings(m); handleConfigChange({ variableMappings: m }); }} onSendTest={handleSendTest} dataSources={[]} triggerContext="generic" />
 
       {/* ─── A/B Variants ─── */}
@@ -1229,7 +1233,7 @@ function StepReview({
             <h5 className="mb-4 flex items-center gap-2 font-semibold text-gray-900"><MessageSquare className="h-5 w-5 text-green-600" />Message</h5>
             <MobilePreview template={template} variableValues={previewValues} mediaUrl={campaignData.whatsappConfig?.mediaPreview ?? campaignData.whatsappConfig?.mediaUrl} />
             {template.buttons?.map((button, index) => (
-              <p key={button.id ?? index} className="mt-3 break-all text-xs text-gray-600"><strong>{button.text || button.label}</strong>: {button.url || button.phoneNumber || 'Quick reply'}</p>
+              <p key={button.id ?? index} className="mt-3 break-all text-xs text-gray-600"><strong>{button.text || button.label}</strong>: {button.url?.includes('{{') ? tagUrl((campaignData.whatsappConfig as any)?.buttonActions?.[String(index)] ?? button.url, resolveUtm((campaignData.whatsappConfig as any)?.utm, defaultUtm(campaignData.name || 'whatsapp'))) : button.url || button.phoneNumber || 'Quick reply'}</p>
             ))}
           </div>
         ) : (

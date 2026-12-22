@@ -14,6 +14,7 @@ export function readEventPath(event: Record<string, unknown>, path: string): unk
 
 export function mappingTokenPaths(mapping: TemplateComponentMapping): string[] {
   if ((mapping.mode ?? 'field') === 'field') return mapping.property ? [mapping.property] : [];
+  if (mapping.mode === 'static') return [];
   return Array.from(mapping.expression?.matchAll(TOKEN_PATTERN) ?? [], match => match[1].trim());
 }
 
@@ -22,6 +23,7 @@ export function resolveEventMapping(mapping: TemplateComponentMapping, event: Re
     const value = readEventPath(event, mapping.property);
     return value == null || value === '' ? mapping.fallbackValue ?? '' : String(value);
   }
+  if (mapping.mode === 'static') return mapping.expression?.trim() ?? '';
   return (mapping.expression ?? '').replace(TOKEN_PATTERN, (_token, path: string) => {
     const value = readEventPath(event, path.trim());
     return value == null ? '' : String(value);
@@ -50,7 +52,7 @@ export function validateEventUrlMapping(
   const errors: string[] = [];
   const paths = mappingTokenPaths(mapping);
   if (!approvedPrefix.startsWith('https://')) errors.push('The approved button prefix must use HTTPS.');
-  if (!paths.length) errors.push('Use at least one event field so each customer receives their own link.');
+  if (!paths.length && mapping.mode !== 'static') errors.push('Use at least one event field so each customer receives their own link.');
   for (const path of paths) {
     if (schema && !schema.fields.some(field => field.path === path)) errors.push(`Event field ${path} is not registered.`);
   }
@@ -59,6 +61,7 @@ export function validateEventUrlMapping(
   if (/^https?:\/\//i.test(preview) && !preview.startsWith(approvedPrefix)) {
     errors.push('A complete URL must match Meta’s approved URL prefix.');
   }
+  if (mapping.mode === 'static' && preview === approvedPrefix) errors.push('Add the page to open after the website address.');
   const finalUrl = preview.startsWith(approvedPrefix) ? preview : `${approvedPrefix}${preview}`;
   try {
     const url = new URL(finalUrl);

@@ -4144,6 +4144,7 @@ function JourneyBuilderInner({ journeyId }: JourneyBuilderInnerProps) {
       <WhatsAppActionModal
         open={Boolean(activeModal?.type === 'whatsapp' && activeModalNode)}
         journeyId={journeyId}
+        journeyName={journeyName}
         nodeId={activeModal?.type === 'whatsapp' ? activeModal.nodeId : undefined}
         initialConfig={extractWhatsAppConfigFromMeta(
           (activeModalNode?.data.meta as JourneyNodeData['meta']) || undefined

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { MobilePreview } from '@/components/journeys/MobilePreview';
+import { defaultUtm, resolveUtm, tagUrl } from '@/lib/links/utm';
 import type { Campaign } from '@/lib/types/campaign';
 import type { WhatsAppTemplate } from '@/lib/types/whatsapp-config';
 
@@ -67,7 +68,7 @@ export function CampaignMessagePreview({ campaign, onTemplate }: { campaign: Cam
             {template.buttons.map((button, index) => (
               <dd key={button.id ?? index} className="mt-1">
                 <span className="font-medium text-gray-900">{button.text || button.label}</span>
-                <span className="block break-all text-gray-500">{button.url || button.phoneNumber || 'Quick reply'}</span>
+                <span className="block break-all text-gray-500">{button.url?.includes('{{') ? tagUrl(config.buttonActions?.[String(index)] ?? button.url, resolveUtm(config.utm, defaultUtm(campaign.name))) : button.url || button.phoneNumber || 'Quick reply'}</span>
               </dd>
             ))}
           </div>

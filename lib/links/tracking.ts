@@ -16,6 +16,7 @@ import crypto from 'crypto';
 import { prisma } from '@/lib/prisma';
 import { getBaseUrl } from '@/lib/utils/getBaseUrl';
 import { normalizePhone } from '@/lib/whatsapp/normalize-phone';
+import { defaultUtm, resolveUtm, slug, tagUrl, type UtmSettings } from './utm';
 
 export type LinkSource = 'campaign' | 'journey' | 'chatbot';
 
@@ -28,6 +29,10 @@ export interface LinkTracking {
   refId?: string | null;
   phone?: string | null;
   contactId?: string | null;
+  /** UTM values chosen for this campaign or journey step; blanks use the defaults. */
+  utm?: UtmSettings | null;
+  /** Default utm_content for a step (its template name). */
+  contentName?: string | null;
 }
 
 /** Window in which an order without dza_ref can still be credited to a click by the same phone. */
@@ -43,25 +48,21 @@ function newCode(): string {
   return crypto.randomBytes(6).toString('base64url'); // 8 chars
 }
 
-function slug(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'whatsapp';
+type UtmSource = Pick<LinkTracking, 'source' | 'sourceName' | 'stepId' | 'utm' | 'contentName'>;
+
+function addUtm(destination: string, tracking: UtmSource): string {
+  const content = tracking.stepId ? tracking.contentName || tracking.stepId : null;
+  return tagUrl(destination, resolveUtm(tracking.utm, defaultUtm(tracking.sourceName || tracking.source, content)));
 }
 
 /** Destination with UTM tags and our reference added (existing UTM values are kept). */
-export function withUtm(destination: string, tracking: Pick<LinkTracking, 'source' | 'sourceName' | 'stepId'>, code: string): string {
+export function withUtm(destination: string, tracking: UtmSource, code: string): string {
   let url: URL;
   try {
-    url = new URL(destination);
+    url = new URL(addUtm(destination, tracking));
   } catch {
     return destination;
   }
-  const set = (key: string, value: string) => {
-    if (!url.searchParams.has(key)) url.searchParams.set(key, value);
-  };
-  set('utm_source', 'dorza');
-  set('utm_medium', 'whatsapp');
-  set('utm_campaign', slug(tracking.sourceName || tracking.source));
-  if (tracking.stepId) set('utm_content', slug(tracking.stepId));
   url.searchParams.set('dza_ref', code);
   return url.toString();
 }
@@ -89,7 +90,8 @@ export async function createTrackedLink(
       refId: tracking.refId ?? null,
       phone: tracking.phone ? normalizePhone(tracking.phone) : null,
       contactId: tracking.contactId ?? null,
-      destination,
+      // Stored with its tags, so a click weeks later still uses the values chosen at send time.
+      destination: addUtm(destination, tracking),
       clickTracked: options.clickTracked ?? true,
     },
   });

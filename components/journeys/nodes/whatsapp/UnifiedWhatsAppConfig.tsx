@@ -9,7 +9,7 @@ import { MobilePreview } from "@/components/journeys/MobilePreview";
 import { WhatsAppMessageEditor } from "./WhatsAppMessageEditor";
 import TemplatePickerModal from "@/components/campaigns/TemplatePickerModal";
 import { CampaignImagePicker } from "@/components/campaigns/CampaignImagePicker";
-import { UTMBuilder } from "@/components/journeys/builder/utm/UTMBuilder";
+import { UtmFields } from "@/components/campaigns/UtmFields";
 import TemplateRuntimeFields from '@/components/templates/TemplateRuntimeFields';
 import type { WhatsAppTemplate, WhatsAppActionConfig, WhatsAppBodyField, VariableMapping } from "@/lib/types/whatsapp-config";
 import type { TemplateComponentMapping } from "@/lib/types/whatsapp-config";
@@ -37,6 +37,8 @@ interface UnifiedWhatsAppConfigProps {
   validationErrors?: string[];
   /** Campaigns: upload a header file. Journeys run for months, so they keep links (uploads expire). */
   allowMediaUpload?: boolean;
+  /** Campaign or journey name: the default utm_campaign. */
+  sourceName?: string;
 }
 
 export function UnifiedWhatsAppConfig({
@@ -57,6 +59,7 @@ export function UnifiedWhatsAppConfig({
   eventName,
   validationErrors = [],
   allowMediaUpload = false,
+  sourceName = '',
 }: UnifiedWhatsAppConfigProps) {
   const handleBodyFieldChange = (fieldId: string, value: string) => {
     onBodyFieldChange(
@@ -154,8 +157,20 @@ export function UnifiedWhatsAppConfig({
         mapping,
       ],
       useCheckoutRecoveryUrl: mappingTokenPaths(mapping).length > 0 && validationErrors.length === 0,
+      ...(mapping.mode === 'static' ? { buttonActions: { ...config.buttonActions, [String(parameter.componentIndex)]: mapping.expression ?? '' } } : {}),
     });
   };
+
+  // Campaigns send one link to everyone; journeys can also build it from the event.
+  const isCampaign = allowMediaUpload;
+  const setButtonLink = (index: number, value: string) => onConfigChange({ buttonActions: { ...config.buttonActions, [String(index)]: value } });
+  const fullLink = (prefix: string, value: string) => (!value || /^https?:\/\//i.test(value) ? value : `${prefix}${value}`);
+  const firstLink = dynamicLinks[0];
+  const firstMapping = config.componentMappings?.find(mapping => mapping.parameterId === firstLink?.id);
+  const taggedLink = !firstLink ? undefined : fullLink(
+    firstLink.approvedPrefix ?? '',
+    isCampaign ? config.buttonActions?.[String(firstLink.componentIndex)] ?? '' : firstMapping ? previewEventMapping(firstMapping, eventSchema) : firstLink.example ?? '',
+  );
 
   const insertExpressionToken = (mapping: TemplateComponentMapping, parameterId: string, path: string) => {
     const expression = `${mapping.expression ?? ''}{{${path}}}`;
@@ -357,11 +372,23 @@ export function UnifiedWhatsAppConfig({
               <div className="flex items-center gap-2">
                 <Link2 className="h-4 w-4 text-[#D4A574]" />
                 <div>
-                  <p className="text-[13px] font-semibold text-[#4A4139]">Dynamic button link</p>
-                  <p className="text-[11px] text-[#8B7F76]">Only the approved dynamic portion can be mapped.</p>
+                  <p className="text-[13px] font-semibold text-[#4A4139]">Button link</p>
+                  <p className="text-[11px] text-[#8B7F76]">You can open any page of the website approved in the template.</p>
                 </div>
               </div>
-              {dynamicLinks.map(parameter => {
+              {isCampaign ? dynamicLinks.map(parameter => {
+                const prefix = parameter.approvedPrefix ?? '';
+                const value = config.buttonActions?.[String(parameter.componentIndex)] ?? '';
+                const link = fullLink(prefix, value);
+                const wrong = !value ? 'Enter the link this button opens.' : !link.startsWith(prefix) || link === prefix ? `The link must start with ${prefix} and include a page.` : '';
+                return (
+                  <label key={parameter.id} className="block text-xs font-medium text-[#4A4139]">
+                    {parameter.label || `Button ${parameter.componentIndex + 1}`} opens
+                    <Input value={link} aria-invalid={Boolean(wrong)} onChange={event => setButtonLink(parameter.componentIndex, event.target.value)} placeholder={`${prefix}collections/sale`} className="mt-1 h-9 border-[#E8E4DE] text-sm" />
+                    {wrong ? <span role="alert" className="mt-1 block font-normal text-red-700">{wrong}</span> : null}
+                  </label>
+                );
+              }) : dynamicLinks.map(parameter => {
                 const mapping = config.componentMappings?.find(item => item.parameterId === parameter.id);
                 const resolvedMapping: TemplateComponentMapping = mapping ?? {
                   parameterId: parameter.id,
@@ -386,11 +413,20 @@ export function UnifiedWhatsAppConfig({
                       <span className="truncate">{parameter.approvedPrefix}</span>
                       <span className="font-mono text-[#B7791F]">{'{{dynamic}}'}</span>
                     </div>
-                    <div className="grid grid-cols-2 gap-2 rounded-lg bg-white p-1">
+                    <div className="grid grid-cols-3 gap-2 rounded-lg bg-white p-1">
+                      <button type="button" onClick={() => updateDynamicLinkMapping(parameter.id, { mode: 'static', property: '', expression: resolvedMapping.mode === 'static' ? resolvedMapping.expression : parameter.example ?? parameter.approvedPrefix ?? '' })} className={cn('rounded-md px-3 py-2 text-xs font-medium', resolvedMapping.mode === 'static' ? 'bg-[#4A4139] text-white' : 'text-[#7D6248]')}>Same for everyone</button>
                       <button type="button" onClick={() => updateDynamicLinkMapping(parameter.id, { mode: 'field', expression: undefined })} className={cn('rounded-md px-3 py-2 text-xs font-medium', (resolvedMapping.mode ?? 'field') === 'field' ? 'bg-[#4A4139] text-white' : 'text-[#7D6248]')}>Event field</button>
-                      <button type="button" onClick={() => updateDynamicLinkMapping(parameter.id, { mode: 'expression', expression: resolvedMapping.expression || (resolvedMapping.property ? `{{${resolvedMapping.property}}}` : '') })} className={cn('rounded-md px-3 py-2 text-xs font-medium', resolvedMapping.mode === 'expression' ? 'bg-[#4A4139] text-white' : 'text-[#7D6248]')}>URL builder</button>
+                      <button type="button" onClick={() => updateDynamicLinkMapping(parameter.id, { mode: 'expression', expression: (resolvedMapping.mode !== 'static' && resolvedMapping.expression) || (resolvedMapping.property ? `{{${resolvedMapping.property}}}` : '') })} className={cn('rounded-md px-3 py-2 text-xs font-medium', resolvedMapping.mode === 'expression' ? 'bg-[#4A4139] text-white' : 'text-[#7D6248]')}>URL builder</button>
                     </div>
-                    {(resolvedMapping.mode ?? 'field') === 'field' ? (
+                    {resolvedMapping.mode === 'static' ? (
+                      <Input
+                        value={resolvedMapping.expression ?? ''}
+                        onChange={event => updateDynamicLinkMapping(parameter.id, { mode: 'static', expression: event.target.value })}
+                        aria-label="Link for everyone"
+                        placeholder={`${parameter.approvedPrefix ?? ''}collections/sale`}
+                        className="text-sm"
+                      />
+                    ) : (resolvedMapping.mode ?? 'field') === 'field' ? (
                       <select
                         value={resolvedMapping.property}
                         onChange={event => updateDynamicLinkMapping(parameter.id, { mode: 'field', property: event.target.value, expression: undefined })}
@@ -480,17 +516,16 @@ export function UnifiedWhatsAppConfig({
             </section>
           ) : null}
 
-          {/* UTM Builder */}
-          <details className="group rounded-lg border border-[#E8E4DE]">
-            <summary className="flex cursor-pointer items-center gap-2 px-3 py-2.5 text-[13px] font-semibold text-[#4A4139] hover:bg-[#FAF9F6] rounded-lg select-none">
-              <Link2 className="h-3.5 w-3.5 text-[#D4A574]" />
-              Link Tracking (UTM)
-              <span className="ml-auto text-[11px] font-normal text-[#B9AA9F] group-open:hidden">expand</span>
-            </summary>
-            <div className="border-t border-[#E8E4DE] px-3 py-3">
-              <UTMBuilder journeyName={config.templateName || undefined} />
-            </div>
-          </details>
+          {selectedTemplate ? (
+            <UtmFields
+              name={sourceName || 'whatsapp'}
+              content={allowMediaUpload ? undefined : selectedTemplate.name}
+              value={config.utm}
+              onChange={utm => onConfigChange({ utm })}
+              link={taggedLink}
+              fixedLink={dynamicLinks.length === 0 && Boolean(selectedTemplate.buttons?.some(button => button.url))}
+            />
+          ) : null}
 
           {/* Validation Errors */}
           {validationErrors.length ? (

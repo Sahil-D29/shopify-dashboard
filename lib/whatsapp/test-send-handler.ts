@@ -5,6 +5,7 @@ import { normalizePhone, isValidPhone } from './normalize-phone';
 import { prepareTemplate } from './template-send';
 import { errorIssues, issue, SendValidationError } from './issues';
 import { sendWhatsAppMessage } from './send-message';
+import { resolveUtm, tagUrl, type UtmSettings } from '@/lib/links/utm';
 
 /** Compatibility adapter for the three existing test-send request formats. */
 export async function handleTemplateTest(request: NextRequest) {
@@ -12,6 +13,9 @@ export async function handleTemplateTest(request: NextRequest) {
     const storeId = await getCurrentStoreId(request);
     if (!storeId) return NextResponse.json({ error: 'Authorized store required' }, { status: 401 });
     const body = await request.json();
+    // A test is not credited to anything, but its button should open the same tagged link.
+    const utm = body.utm && typeof body.utm === 'object' ? resolveUtm(body.utm as UtmSettings, {}) : {};
+    const buttonActions: Record<string, string> | undefined = body.button_actions ?? body.buttonActions;
     const input = {
       templateId: body.template_id ?? body.templateId,
       templateName: body.template_name ?? body.templateName,
@@ -20,7 +24,7 @@ export async function handleTemplateTest(request: NextRequest) {
       variableMappings: Array.isArray(body.variableMappings) ? body.variableMappings : undefined,
       mediaUrl: body.media?.url ?? body.mediaUrl,
       mediaId: typeof body.mediaId === 'string' ? body.mediaId : undefined,
-      buttonActions: body.button_actions ?? body.buttonActions,
+      buttonActions: buttonActions && Object.fromEntries(Object.entries(buttonActions).map(([key, value]) => [key, typeof value === 'string' && /^https?:\/\//i.test(value) ? tagUrl(value, utm) : value])),
       components: body.components,
     };
     const phone = normalizePhone(body.phone ?? body.phoneNumber ?? '');

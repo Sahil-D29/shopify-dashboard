@@ -1,10 +1,10 @@
 'use client';
 
 /** Runtime inputs that are separate from the approved template's body text. */
-export default function TemplateRuntimeFields({ template, config, onChange }: { template: any; config: any; onChange: (updates: any) => void }) {
+export default function TemplateRuntimeFields({ template, config, onChange, hideButtons = false }: { template: any; config: any; onChange: (updates: any) => void; /** Button links are edited elsewhere on the page. */ hideButtons?: boolean }) {
   if (!template) return null;
   const headerVariables = template.header?.type === 'TEXT' ? [...new Set<string>(Array.from(String(template.header.content ?? '').matchAll(/\{\{([^{}]+)\}\}/g), match => match[1]))] : [];
-  const buttons = (template.buttons ?? []).map((button: any, index: number) => ({ ...button, index })).filter((button: any) => String(button.type).toUpperCase() === 'URL' && button.url?.includes('{{'));
+  const buttons = hideButtons ? [] : (template.buttons ?? []).map((button: any, index: number) => ({ ...button, index })).filter((button: any) => String(button.type).toUpperCase() === 'URL' && button.url?.includes('{{'));
   if (!headerVariables.length && !buttons.length) return null;
   return <fieldset className="space-y-3 rounded-lg border p-4"><legend className="px-2 font-medium">Header and button values</legend>
     {headerVariables.map(key => <label key={key} className="block text-sm">Header variable {'{{' + key + '}}'}
