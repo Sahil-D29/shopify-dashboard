@@ -19,6 +19,7 @@ export async function handleTemplateTest(request: NextRequest) {
       variables: body.variables ?? (!Array.isArray(body.variableMappings) ? body.variableMappings : undefined),
       variableMappings: Array.isArray(body.variableMappings) ? body.variableMappings : undefined,
       mediaUrl: body.media?.url ?? body.mediaUrl,
+      mediaId: typeof body.mediaId === 'string' ? body.mediaId : undefined,
       buttonActions: body.button_actions ?? body.buttonActions,
       components: body.components,
     };

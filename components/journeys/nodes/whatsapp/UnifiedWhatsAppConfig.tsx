@@ -8,6 +8,7 @@ import { Send, CheckCircle2, XCircle, Loader2, MessageSquare, Link2, LayoutGrid,
 import { MobilePreview } from "@/components/journeys/MobilePreview";
 import { WhatsAppMessageEditor } from "./WhatsAppMessageEditor";
 import TemplatePickerModal from "@/components/campaigns/TemplatePickerModal";
+import { CampaignImagePicker } from "@/components/campaigns/CampaignImagePicker";
 import { UTMBuilder } from "@/components/journeys/builder/utm/UTMBuilder";
 import TemplateRuntimeFields from '@/components/templates/TemplateRuntimeFields';
 import type { WhatsAppTemplate, WhatsAppActionConfig, WhatsAppBodyField, VariableMapping } from "@/lib/types/whatsapp-config";
@@ -34,6 +35,8 @@ interface UnifiedWhatsAppConfigProps {
   triggerContext?: "generic" | "order" | "product";
   eventName?: string;
   validationErrors?: string[];
+  /** Campaigns: upload a header file. Journeys run for months, so they keep links (uploads expire). */
+  allowMediaUpload?: boolean;
 }
 
 export function UnifiedWhatsAppConfig({
@@ -53,6 +56,7 @@ export function UnifiedWhatsAppConfig({
   triggerContext = "generic",
   eventName,
   validationErrors = [],
+  allowMediaUpload = false,
 }: UnifiedWhatsAppConfigProps) {
   const handleBodyFieldChange = (fieldId: string, value: string) => {
     onBodyFieldChange(
@@ -293,7 +297,16 @@ export function UnifiedWhatsAppConfig({
             />
           ) : null}
 
-          {selectedTemplate && headerParameters.some(parameter => ['image', 'video', 'document'].includes(parameter.parameterType)) ? (
+          {allowMediaUpload && selectedTemplate?.header && ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(selectedTemplate.header.type) ? (
+            <CampaignImagePicker
+              kind={selectedTemplate.header.type.toLowerCase() as 'image' | 'video' | 'document'}
+              approvedUrl={selectedTemplate.header.content}
+              value={config}
+              onChange={onConfigChange}
+            />
+          ) : null}
+
+          {!allowMediaUpload && selectedTemplate && headerParameters.some(parameter => ['image', 'video', 'document'].includes(parameter.parameterType)) ? (
             <section className="space-y-3 rounded-xl border border-[#E8E4DE] bg-white p-4">
               <div className="flex items-center gap-2">
                 <LockKeyhole className="h-4 w-4 text-[#D4A574]" />
@@ -518,7 +531,7 @@ export function UnifiedWhatsAppConfig({
                   transition: "transform 200ms ease",
                 }}
               >
-                <MobilePreview template={selectedTemplate} variableValues={variablePreview} mediaUrl={config.mediaUrl} />
+                <MobilePreview template={selectedTemplate} variableValues={variablePreview} mediaUrl={config.mediaPreview ?? config.mediaUrl} />
               </div>
             ) : (
               <div className="flex flex-col items-center justify-center py-12 text-center">

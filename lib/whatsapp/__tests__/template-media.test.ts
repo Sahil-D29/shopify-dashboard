@@ -42,3 +42,11 @@ test('sending reuses one upload of the approved image; a chosen image wins', asy
     assert.equal(uploads, 1);
   } finally { globalThis.fetch = originalFetch; }
 });
+
+test('an image uploaded for the campaign replaces the approved one', async () => {
+  const def = definition('t2');
+  const input = { mediaId: 'mine' };
+  buildTemplatePayload(def, input, {}, true);
+  const payload = buildTemplatePayload(def, await withApprovedMedia('s1', input, def));
+  assert.deepEqual(payload.components![0].parameters[0].image, { id: 'mine' });
+});

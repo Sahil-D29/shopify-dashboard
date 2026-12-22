@@ -4,9 +4,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentStoreId } from '@/lib/tenant/api-helpers';
 import { resolveWhatsAppConfig } from '@/lib/config/whatsapp-config-resolver';
 import { baseMime, checkMedia, extensionFor } from '@/lib/whatsapp/media-rules';
-import { uploadTemplateSample } from '@/lib/whatsapp/template-media';
+import { uploadMessageMedia, uploadTemplateSample } from '@/lib/whatsapp/template-media';
 
-/** Upload a template header file to Meta for review. Returns the handle to submit with the template. */
+/**
+ * Upload a template header file to Meta. Returns the handle to submit with a template, or,
+ * with purpose=send, the media id to send with an approved one.
+ */
 export async function POST(request: NextRequest) {
   const storeId = await getCurrentStoreId(request);
   if (!storeId) return NextResponse.json({ error: 'Select a store first' }, { status: 401 });
@@ -27,6 +30,9 @@ export async function POST(request: NextRequest) {
   const resolved = await resolveWhatsAppConfig(storeId);
   if (!resolved.valid) return NextResponse.json({ error: 'Connect WhatsApp in Settings first.' }, { status: 400 });
   try {
+    if (form?.get('purpose') === 'send') {
+      return NextResponse.json({ mediaId: await uploadMessageMedia(resolved.config, { bytes: await file.arrayBuffer(), mimeType }) });
+    }
     const handle = await uploadTemplateSample(resolved.config.accessToken, {
       bytes: Buffer.from(await file.arrayBuffer()), mimeType, fileName: `header.${extensionFor(mimeType)}`,
     });

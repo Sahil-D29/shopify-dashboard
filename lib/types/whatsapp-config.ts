@@ -189,6 +189,10 @@ export interface WhatsAppActionConfig {
   variables?: Record<string, string>;
   bodyFields: WhatsAppBodyField[];
   mediaUrl?: string;
+  /** Header file uploaded for this send, with a small preview copy. */
+  mediaId?: string;
+  mediaPreview?: string;
+  mediaFileName?: string;
   useDynamicMedia?: boolean;
   sendWindow: SendWindowConfig;
   rateLimiting: RateLimitingConfig;

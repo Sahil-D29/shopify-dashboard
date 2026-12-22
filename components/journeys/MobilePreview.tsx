@@ -163,7 +163,7 @@ const formatSegments = (
 };
 
 export function MobilePreview({ template, variableValues, mediaUrl }: MobilePreviewProps) {
-  const headerImage = [mediaUrl, template?.header?.content].find(url => /^https:/i.test(url ?? ''));
+  const headerImage = [mediaUrl, template?.header?.content].find(url => /^(https:|data:image\/)/i.test(url ?? ''));
   const body = template?.body ?? template?.content ?? '';
 
   if (!template) {

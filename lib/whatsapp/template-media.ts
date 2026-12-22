@@ -52,15 +52,20 @@ async function uploadApproved(storeId: string, definition: MetaTemplateDefinitio
   const bytes = await file.arrayBuffer();
   if (!bytes.byteLength || bytes.byteLength > MAX_BYTES) throw failed();
   const mimeType = (file.headers.get('content-type') ?? 'image/jpeg').split(';')[0];
+  return uploadMessageMedia(resolved.config, { bytes, mimeType }).catch(() => { throw failed(); });
+}
+
+/** Upload a file for sending. Meta returns a media id, valid for 30 days. */
+export async function uploadMessageMedia(config: { phoneNumberId: string; accessToken: string }, file: { bytes: ArrayBuffer; mimeType: string }): Promise<string> {
   const form = new FormData();
   form.set('messaging_product', 'whatsapp');
-  form.set('type', mimeType);
-  form.set('file', new Blob([bytes], { type: mimeType }), `header.${mimeType.split('/')[1] ?? 'jpg'}`);
-  const response = await fetch(graphUrl(`${META_GRAPH_API_VERSION}/${resolved.config.phoneNumberId}/media`, resolved.config.accessToken), {
-    method: 'POST', headers: { Authorization: `Bearer ${resolved.config.accessToken}` }, body: form, signal: AbortSignal.timeout(60000),
+  form.set('type', file.mimeType);
+  form.set('file', new Blob([file.bytes], { type: file.mimeType }), `header.${file.mimeType.split('/')[1] ?? 'jpg'}`);
+  const response = await fetch(graphUrl(`${META_GRAPH_API_VERSION}/${config.phoneNumberId}/media`, config.accessToken), {
+    method: 'POST', headers: { Authorization: `Bearer ${config.accessToken}` }, body: form, signal: AbortSignal.timeout(60000),
   });
   const result = await response.json().catch(() => ({}));
-  if (!response.ok || !result.id) throw failed();
+  if (!response.ok || !result.id) throw new Error(result.error?.message ?? 'Meta did not store the file');
   return result.id as string;
 }
 
@@ -71,7 +76,7 @@ async function uploadApproved(storeId: string, definition: MetaTemplateDefinitio
 export async function withApprovedMedia(storeId: string, input: TemplateInput, definition: MetaTemplateDefinition): Promise<TemplateInput> {
   const header = mediaHeader(definition);
   const sampleUrl = header?.example?.header_handle?.[0];
-  if (!header || !sampleUrl || input.mediaUrl || input.useDynamicMedia) return input;
+  if (!header || !sampleUrl || input.mediaId || input.mediaUrl || input.useDynamicMedia) return input;
   if (input.components?.some(c => c.type?.toUpperCase() === 'HEADER' && c.parameters?.length)) return input;
   if (!/^https:\/\//i.test(sampleUrl)) return input;
 

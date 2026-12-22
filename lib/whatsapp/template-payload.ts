@@ -16,6 +16,8 @@ export interface TemplateInput {
   variables?: Record<string, unknown>;
   variableMappings?: Array<{ variable: string; dataSource?: string; property?: string; fallbackValue?: string }>;
   mediaUrl?: string;
+  /** Header file uploaded to Meta for this send; wins over mediaUrl. */
+  mediaId?: string;
   useDynamicMedia?: boolean;
   useCheckoutRecoveryUrl?: boolean;
   buttonActions?: Record<string, string>;
@@ -69,7 +71,7 @@ export function buildTemplatePayload(template: MetaTemplateDefinition, input: Te
       if (parameters.length) components.push({ type: type.toLowerCase(), parameters });
     } else if (type === 'HEADER' && ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(component.format ?? '')) {
       const mediaType = component.format!.toLowerCase();
-      const media = existing?.parameters?.find((p: any) => p.type === mediaType)?.[mediaType];
+      const media = input.mediaId && !input.useDynamicMedia ? { id: input.mediaId } : existing?.parameters?.find((p: any) => p.type === mediaType)?.[mediaType];
       const product = context.product ?? context.triggerEvent?.product;
       const url = input.useDynamicMedia ? product?.image?.src ?? product?.image?.url ?? product?.image_url ?? product?.imageUrl : input.mediaUrl ?? media?.link;
       // Preflight: without a chosen file, the approved one is attached at send time.
