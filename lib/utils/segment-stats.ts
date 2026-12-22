@@ -802,10 +802,25 @@ function mapContactToCustomer(ct: Record<string, any>): AudiencePerson {
  * by identity (shopifyCustomerId → email → phone). Shopify is fetched gracefully — if it times
  * out / rate-limits / fails, the audience falls back to Contacts only (never throws/hangs).
  */
+/** One Shopify customer download per store, shared by the lookups made around the same time. */
+const customerDownloads = new Map<string, { at: number; list: Promise<ShopifyCustomer[]> }>();
+
+function shopifyCustomers(storeId: string | undefined, client: ShopifyClient, fresh: boolean): Promise<ShopifyCustomer[]> {
+  if (!storeId) return client.fetchAll<ShopifyCustomer>('customers', { limit: 250 });
+  const now = Date.now();
+  for (const [key, entry] of customerDownloads) if (now - entry.at > CACHE_TTL) customerDownloads.delete(key);
+  const shared = customerDownloads.get(storeId);
+  if (shared && !fresh) return shared.list;
+  const entry = { at: now, list: client.fetchAll<ShopifyCustomer>('customers', { limit: 250 }) };
+  customerDownloads.set(storeId, entry);
+  entry.list.catch(() => { if (customerDownloads.get(storeId) === entry) customerDownloads.delete(storeId); });
+  return entry.list;
+}
+
 async function buildAudience(
   storeId: string | undefined,
   client: ShopifyClient,
-  opts: { needShopify: boolean } = { needShopify: true },
+  opts: { needShopify: boolean; fresh?: boolean } = { needShopify: true },
 ): Promise<{ people: AudiencePerson[]; shopifyError?: string }> {
   // 1. Shopify customers (graceful) — only when the segment actually needs Shopify customer/
   //    order data. Pure contact/custom-event segments skip this entirely (fast, no rate-limit).
@@ -813,7 +828,7 @@ async function buildAudience(
   let shopifyError: string | undefined;
   if (opts.needShopify) {
     try {
-      shopify = await client.fetchAll<ShopifyCustomer>('customers', { limit: 250 });
+      shopify = await shopifyCustomers(storeId, client, opts.fresh ?? false);
     } catch (err) {
       shopifyError = err instanceof Error ? err.message : String(err);
       console.warn('[SegmentStats] Shopify customers unavailable, using Contacts only:', shopifyError);
@@ -906,6 +921,7 @@ export async function calculateSegmentStats(options: SegmentStatsOptions): Promi
   } else {
     const built = await buildAudience(options.storeId, options.client, {
       needShopify: needsShopifyCustomers(conditionGroups),
+      fresh: options.forceRefresh,
     });
     sourceCustomers = built.people;
     audienceShopifyError = built.shopifyError;

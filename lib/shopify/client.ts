@@ -51,6 +51,16 @@ export interface ShopifyCustomerListResponse {
   customers?: ShopifyCustomer[];
 }
 
+/**
+ * Cursor of the next page. From page 2 on, Shopify's Link header lists rel="previous"
+ * first, so the link must be picked by its rel, not by position.
+ */
+export function nextPageInfo(link: string | null): string | undefined {
+  const next = link?.split(',').find(part => /rel="?next"?/.test(part));
+  const match = next?.match(/[?&]page_info=([^&>]+)/);
+  return match ? decodeURIComponent(match[1]) : undefined;
+}
+
 class ShopifyClient {
   private config: ShopifyConfig;
   private baseUrl: string;
@@ -370,7 +380,8 @@ class ShopifyClient {
       const limit = params?.limit ?? 250;
       query.set('limit', String(limit));
       if (pageInfo) query.set('page_info', pageInfo);
-      if (params) {
+      // Shopify rejects filters next to page_info: the cursor already carries them.
+      if (params && !pageInfo) {
         Object.entries(params).forEach(([k, v]) => {
           if (v != null && k !== 'limit' && k !== 'page_info') query.set(k, String(v));
         });
@@ -388,12 +399,7 @@ class ShopifyClient {
 
       // Parse Link header for next rel
       const link = res.headers.get('link') || res.headers.get('Link');
-      if (link && link.includes('rel="next"')) {
-        const match = link.match(/[?&]page_info=([^&>]+)/);
-        pageInfo = match ? decodeURIComponent(match[1]) : undefined;
-      } else {
-        pageInfo = undefined;
-      }
+      pageInfo = nextPageInfo(link);
     } while (pageInfo);
 
     return items;
