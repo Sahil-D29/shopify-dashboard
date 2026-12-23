@@ -15,7 +15,7 @@ const page = (title: string, body: string, status = 200) =>
 export async function GET(request: NextRequest) {
   const { searchParams } = request.nextUrl;
   const app = await customerSyncAppForShop(searchParams.get('shop'));
-  if (!app) return page('Not set up yet', 'Save this app in DorZa under Settings > Shop first.', 400);
+  if (!app) return page('Not set up yet', 'Ask your DorZa contact to save this app, then open the Shopify install link again.', 400);
   const code = searchParams.get('code');
   const state = searchParams.get('state');
   if (

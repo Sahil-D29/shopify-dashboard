@@ -5,13 +5,14 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { getCurrentStoreId } from '@/lib/tenant/api-helpers';
+import { validateTenantAccess } from '@/lib/tenant/tenant-middleware';
 import { getBaseUrl } from '@/lib/utils/getBaseUrl';
 import {
   getShopifySubscriptionStatus,
   getActiveShopifySubscription,
-  mapShopifyStatus,
 } from '@/lib/shopify-billing';
 import { getStoreAccessToken } from '@/lib/shopify/expiring-token';
+import { confirmManagedPlan, matchPlan } from '@/lib/billing-sync';
 
 /**
  * GET /api/billing/shopify-confirm
@@ -32,45 +33,59 @@ export async function GET(request: NextRequest) {
   const baseUrl = getBaseUrl();
 
   try {
-    const session = await auth();
-    if (!session?.user?.email) {
-      return NextResponse.redirect(`${baseUrl}/auth/signin?error=unauthorized`);
-    }
-
     const { searchParams } = request.nextUrl;
     const chargeId = searchParams.get('charge_id');
     const planHandle = searchParams.get('plan_handle');
-    const shopDomain = searchParams.get('shop');
+    const shopParam = searchParams.get('shop')?.trim().toLowerCase() || '';
+    const shopDomain = /^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(shopParam) ? shopParam : null;
+
+    // Opening the app from Shopify signs the merchant in to the store they approved the plan on.
+    // The billing page then reads the active plan from Shopify.
+    const openFromShopify = shopDomain
+      ? `${baseUrl}/api/auth/install?shop=${encodeURIComponent(shopDomain)}`
+      : null;
+
+    const session = await auth();
+    if (!session?.user?.id) {
+      return NextResponse.redirect(openFromShopify || `${baseUrl}/auth/signin?error=unauthorized`);
+    }
 
     if (!chargeId && !planHandle) {
       console.error('[Shopify Billing] Missing plan_handle/charge_id in confirmation callback');
       return NextResponse.redirect(`${baseUrl}/billing?error=missing_plan`);
     }
 
-    // Resolve store: cookie/header first, then fall back to the `shop` domain
-    // Shopify sends in the redirect (the cookie may be absent when returning
-    // from admin.shopify.com on a fresh install).
-    const storeId = await getCurrentStoreId(request);
-
-    let store = storeId
-      ? await prisma.store.findUnique({
-          where: { id: storeId },
-          select: { id: true, shopifyDomain: true, accessToken: true },
-        })
-      : null;
-
-    if ((!store || !store.accessToken) && shopDomain) {
+    // The shop Shopify names wins: the cookie can still point at another store of this user.
+    let store: { id: string; shopifyDomain: string; accessToken: string } | null = null;
+    if (shopDomain) {
       store = await prisma.store.findFirst({
         where: { shopifyDomain: shopDomain, isActive: true },
         select: { id: true, shopifyDomain: true, accessToken: true },
       });
+      if (!store || !(await validateTenantAccess(session.user.id, store.id))) {
+        return NextResponse.redirect(openFromShopify!);
+      }
+    } else {
+      const storeId = await getCurrentStoreId(request);
+      store = storeId
+        ? await prisma.store.findUnique({
+            where: { id: storeId },
+            select: { id: true, shopifyDomain: true, accessToken: true },
+          })
+        : null;
     }
 
     if (!store || !store.accessToken) {
       return NextResponse.redirect(`${baseUrl}/billing?error=store_not_found`);
     }
 
-    const shop = shopDomain || store.shopifyDomain || '';
+    const shop = store.shopifyDomain || '';
+    const toBilling = (query: string) => {
+      const response = NextResponse.redirect(`${baseUrl}/billing?${query}`);
+      // Show the store that was just billed, not a previously selected one.
+      response.cookies.set('current_store_id', store!.id, { path: '/', maxAge: 60 * 60 * 24 * 365, sameSite: 'lax' });
+      return response;
+    };
 
     // Decrypt the access token from DB
     let decryptedToken = store.accessToken;
@@ -85,40 +100,55 @@ export async function GET(request: NextRequest) {
     if (planHandle) {
       console.log('[Shopify Billing] Managed pricing return:', { planHandle, shop });
 
-      // Confirm the active subscription on Shopify (also gives us the GID + period end)
-      let activeSub: {
-        id: string;
-        name?: string;
-        status?: string;
-        currentPeriodEnd?: string;
-      } | null = null;
+      const requested = await matchPlan(planHandle, '');
+      const wantsFree = requested?.isFreePlan === true || planHandle.toLowerCase() === 'free';
+
+      // Shopify can take a few seconds to report the plan the merchant just approved.
+      let result: Awaited<ReturnType<typeof confirmManagedPlan>>;
       try {
-        activeSub = await getActiveShopifySubscription(shop, decryptedToken);
+        result = await confirmManagedPlan({
+          readActive: () => getActiveShopifySubscription(shop, decryptedToken),
+          matches: async sub => {
+            const plan = await matchPlan(sub.name || '', sub.name || '');
+            // A name we don't recognise can't be compared, so accept it.
+            return !plan || !requested || plan.planId === requested.planId;
+          },
+          wantsFree,
+        });
       } catch (err) {
         console.error('[Shopify Billing] Failed to read active subscription:', err);
-        return NextResponse.redirect(`${baseUrl}/billing?error=verification_failed`);
+        return toBilling('error=verification_failed');
       }
 
-      if (!activeSub || mapShopifyStatus(activeSub.status || '') !== 'ACTIVE') {
+      if (result.outcome === 'none') {
         console.log('[Shopify Billing] No active managed-pricing subscription found');
-        return NextResponse.redirect(`${baseUrl}/billing?error=charge_declined`);
+        return toBilling('error=charge_pending');
       }
 
-      // Map the Managed Pricing plan_handle to our planId. Handles should be
-      // 'starter' / 'growth', but tolerate variations like 'starter-plan' or a
-      // name match against the Shopify subscription — the merchant has a real,
-      // approved charge at this point, so NEVER fail with an error here.
-      const normalise = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
-      const handleNorm = normalise(planHandle);
-      const subNameNorm = normalise(activeSub.name || '');
+      if (result.outcome === 'free') {
+        const now = new Date();
+        const free = {
+          planId: requested?.planId || 'free',
+          planName: requested?.name || 'Free',
+          status: 'ACTIVE' as const,
+          billingProvider: 'free',
+          shopifyChargeId: null,
+          currentPeriodStart: now,
+          currentPeriodEnd: new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000),
+          cancelAtPeriodEnd: false,
+        };
+        await prisma.subscription.upsert({
+          where: { storeId: store.id },
+          create: { storeId: store.id, ...free },
+          update: free,
+        });
+        return toBilling('success=shopify_activated');
+      }
 
-      const plans = await prisma.planFeature.findMany();
-      const plan =
-        plans.find(p => p.planId === planHandle) ||
-        plans.find(p => normalise(p.planId) === handleNorm) ||
-        plans.find(p => handleNorm.includes(normalise(p.planId)) || normalise(p.planId).includes(handleNorm)) ||
-        plans.find(p => subNameNorm && normalise(p.name) === subNameNorm) ||
-        null;
+      // What Shopify reports as active is what the merchant pays for, so it decides the plan.
+      // The handle in the URL is only used when the reported name is not one of ours.
+      const activeSub = result.sub;
+      const plan = (await matchPlan(activeSub.name || '', activeSub.name || '')) || requested;
 
       if (!plan) {
         console.warn('[Shopify Billing] Unrecognised plan_handle, activating with raw handle:', planHandle);
@@ -159,7 +189,13 @@ export async function GET(request: NextRequest) {
       const subscription = await prisma.subscription.findUnique({
         where: { storeId: store.id },
       });
-      if (subscription && plan) {
+      const recorded = subscription
+        ? await prisma.payment.findFirst({
+            where: { subscriptionId: subscription.id, stripePaymentId: activeSub.id },
+            select: { id: true },
+          })
+        : null;
+      if (subscription && plan && !recorded) {
         await prisma.payment.create({
           data: {
             subscriptionId: subscription.id,
@@ -178,7 +214,7 @@ export async function GET(request: NextRequest) {
         gid: activeSub.id,
       });
 
-      return NextResponse.redirect(`${baseUrl}/billing?success=shopify_activated`);
+      return toBilling(result.outcome === 'scheduled' ? 'success=shopify_scheduled' : 'success=shopify_activated');
     }
 
     // ─── Legacy Billing API path (charge_id present) ─────────────

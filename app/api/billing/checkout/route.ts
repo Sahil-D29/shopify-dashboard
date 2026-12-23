@@ -5,7 +5,8 @@ import { getCurrentStoreId } from '@/lib/tenant/api-helpers';
 import { validateTenantAccess } from '@/lib/tenant/tenant-middleware';
 import { createRazorpayOrder, getRazorpayKeyId, isRazorpayConfigured } from '@/lib/razorpay';
 import { createCheckoutSession } from '@/lib/stripe';
-import { isShopifyBilledStore, buildManagedPricingUrl, SHOPIFY_BILLING_STORE_SELECT } from '@/lib/shopify-billing';
+import { buildManagedPricingUrl } from '@/lib/shopify-billing';
+import { getStoreBillingMode } from '@/lib/billing-mode';
 import { getAppSettings } from '@/lib/app-config';
 
 export const dynamic = 'force-dynamic';
@@ -67,6 +68,35 @@ export async function POST(request: NextRequest) {
     }
 
     const userEmail = session.user.email;
+
+    step = 'check-billing-mode';
+    const { mode, shopifyDomain } = await getStoreBillingMode(storeId);
+
+    // App Store installs: every plan change, including Free and discounted plans, happens on
+    // Shopify's plan page. Activating anything locally could leave a Shopify charge running.
+    // Shopify returns the merchant to /api/billing/shopify-confirm afterwards.
+    if (mode === 'shopify') {
+      if (!process.env.SHOPIFY_APP_HANDLE || !shopifyDomain) {
+        console.error('[Billing] SHOPIFY_APP_HANDLE or the shop domain is missing; cannot open the Shopify plan page');
+        return NextResponse.json(
+          { error: 'Billing is not fully configured. Please contact support.' },
+          { status: 503 }
+        );
+      }
+      return NextResponse.json({
+        gateway: 'shopify',
+        confirmationUrl: buildManagedPricingUrl(shopifyDomain),
+        planName: plan.name,
+        planId: plan.planId,
+      });
+    }
+
+    if (mode === 'none') {
+      return NextResponse.json(
+        { error: 'Install DorZa from Shopify to choose a plan.', code: 'SHOPIFY_INSTALL_REQUIRED' },
+        { status: 403 }
+      );
+    }
 
     // ─── Free plan: activate instantly, no payment gateway ─────
     step = 'free-plan';
@@ -169,90 +199,6 @@ export async function POST(request: NextRequest) {
 
         appliedCouponId = coupon.id;
       }
-    }
-
-    // ─── Shopify Billing API (for App Store merchants) ─────────
-    step = 'check-shopify-billing';
-    const store = await prisma.store.findUnique({
-      where: { id: storeId },
-      select: { id: true, ...SHOPIFY_BILLING_STORE_SELECT },
-    });
-
-    if (store && isShopifyBilledStore(store)) {
-      step = 'shopify-managed-pricing';
-
-      const priceUSD = Number(plan.price) || 0;
-      const discountedPrice = Math.max(0, priceUSD - discountAmount);
-
-      if (discountedPrice <= 0) {
-        // Fully discounted — activate free plan locally (no Shopify charge needed)
-        const now = new Date();
-        const periodEnd = new Date(now);
-        periodEnd.setMonth(periodEnd.getMonth() + 1);
-
-        await prisma.subscription.upsert({
-          where: { storeId },
-          create: {
-            storeId,
-            planId: plan.planId,
-            planName: plan.name,
-            status: 'ACTIVE',
-            billingProvider: 'free',
-            currentPeriodStart: now,
-            currentPeriodEnd: periodEnd,
-          },
-          update: {
-            planId: plan.planId,
-            planName: plan.name,
-            status: 'ACTIVE',
-            billingProvider: 'free',
-            currentPeriodStart: now,
-            currentPeriodEnd: periodEnd,
-          },
-        });
-
-        if (appliedCouponId) {
-          await prisma.coupon.update({
-            where: { id: appliedCouponId },
-            data: { usedCount: { increment: 1 } },
-          });
-        }
-
-        return NextResponse.json({
-          gateway: 'free',
-          message: 'Coupon applied! Plan activated for free.',
-        });
-      }
-
-      // The app is enrolled in Shopify Managed Pricing (Shopify App Pricing),
-      // which is mutually exclusive with the Billing API. Instead of calling
-      // appSubscriptionCreate (which Shopify blocks), redirect the merchant to
-      // Shopify's hosted plan-selection page. Shopify handles the charge
-      // approval, then redirects back to /api/billing/shopify-confirm with
-      // ?plan_handle=<handle>&shop=<domain>.
-      if (!process.env.SHOPIFY_APP_HANDLE) {
-        console.error('[Billing] SHOPIFY_APP_HANDLE env var is not set — cannot build Managed Pricing URL');
-        return NextResponse.json(
-          { error: 'Billing is not fully configured. Please contact support.' },
-          { status: 503 }
-        );
-      }
-      const pricingUrl = buildManagedPricingUrl(store.shopifyDomain!);
-
-      // Increment coupon usage (best-effort; merchant still selects on Shopify)
-      if (appliedCouponId) {
-        await prisma.coupon.update({
-          where: { id: appliedCouponId },
-          data: { usedCount: { increment: 1 } },
-        });
-      }
-
-      return NextResponse.json({
-        gateway: 'shopify',
-        confirmationUrl: pricingUrl,
-        planName: plan.name,
-        planId: plan.planId,
-      });
     }
 
     if (currency === 'INR') {

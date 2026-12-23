@@ -23,6 +23,7 @@ import { useTenant } from '@/lib/tenant/tenant-context';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
 import { Loader2, AlertTriangle, XCircle } from 'lucide-react';
 import { PageContainer } from '@/components/layout/PageLayout';
+import InstallFromShopify from '@/components/shopify/InstallFromShopify';
 
 interface Plan {
   planId: string;
@@ -64,12 +65,33 @@ interface CheckoutResponse {
   message?: string;
 }
 
+type BillingMode = 'shopify' | 'razorpay' | 'none';
+
+/** Messages for the ?error= codes sent by /api/billing/shopify-confirm. */
+function billingErrorMessage(code: string): string {
+  switch (code) {
+    case 'charge_pending':
+      return 'Shopify has not confirmed a plan yet. If you approved one, refresh this page in a minute. If you declined, you have not been charged.';
+    case 'charge_declined':
+      return 'The plan was declined on Shopify. You have not been charged. You can choose a plan again at any time.';
+    case 'missing_plan':
+      return 'Shopify did not tell us which plan you chose. Please choose a plan again.';
+    case 'store_not_found':
+      return 'We could not find the store for this plan. Open DorZa from Apps in your Shopify admin, then try again.';
+    case 'token_decrypt_failed':
+      return 'The connection to your store needs renewing. Open DorZa from Apps in your Shopify admin, then try again.';
+    case 'verification_failed':
+      return 'We could not check your plan with Shopify. Refresh this page in a minute.';
+    default:
+      return 'Something went wrong while confirming your plan. Refresh this page, or contact support if it continues.';
+  }
+}
+
 export default function BillingPage() {
-  const { currentStore, isLoading: tenantLoading } = useTenant();
+  const { currentStore, stores, isLoading: tenantLoading } = useTenant();
   const { settings: appSettings } = useAppConfig();
   const couponsEnabled = appSettings.couponsEnabled !== false;
   const storeId = currentStore?.id || null;
-  const [currency, setCurrency] = useState<'INR' | 'USD'>('INR');
   const [plans, setPlans] = useState<Plan[]>([]);
   const [currentSubscription, setCurrentSubscription] = useState<Subscription | null>(null);
   const [loading, setLoading] = useState(true);
@@ -79,7 +101,11 @@ export default function BillingPage() {
   const [discount, setDiscount] = useState<{ discountType: string; value: number; code: string } | null>(null);
   const [checkoutData, setCheckoutData] = useState<CheckoutResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [isShopifyStore, setIsShopifyStore] = useState(false);
+  // Unknown until the server answers. No price is shown before then.
+  const [billingMode, setBillingMode] = useState<BillingMode | null>(null);
+  const [shopifyDomain, setShopifyDomain] = useState<string | null>(null);
+  const isShopifyStore = billingMode === 'shopify';
+  const currency: 'INR' | 'USD' = billingMode === 'razorpay' ? 'INR' : 'USD';
 
   // Calculate days until expiry
   const daysUntilExpiry = currentSubscription?.currentPeriodEnd
@@ -109,16 +135,25 @@ export default function BillingPage() {
       toast.success('Your plan is active.');
       // Clean URL
       window.history.replaceState({}, '', '/billing');
-    } else if (errorParam?.startsWith('charge_')) {
-      setError(`Shopify charge was ${errorParam.replace('charge_', '')}. Please try again.`);
+    } else if (success === 'shopify_scheduled') {
+      setError(null);
+      toast.success('Shopify still shows your current plan as active. The new plan appears here once Shopify applies it.');
+      window.history.replaceState({}, '', '/billing');
+    } else if (errorParam) {
+      setError(billingErrorMessage(errorParam));
       window.history.replaceState({}, '', '/billing');
     }
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
     const fetchData = async () => {
+      setLoading(true);
+      setBillingMode(null);
+      setCurrentSubscription(null);
       try {
         const plansRes = await fetch('/api/billing/plans');
+        if (cancelled) return;
         if (plansRes.ok) {
           const plansData = await plansRes.json();
           const rawPlans = plansData.plans || [];
@@ -131,29 +166,32 @@ export default function BillingPage() {
 
         if (storeId) {
           const subRes = await fetch(`/api/billing/subscription?storeId=${storeId}`);
-          if (subRes.ok) {
-            const subData = await subRes.json();
-            if (subData.subscription) {
-              setCurrentSubscription(subData.subscription);
-            }
-            if (subData.isShopifyStore) {
-              setIsShopifyStore(true);
-              setCurrency('USD'); // Shopify billing is always USD
-            }
-          }
+          if (!subRes.ok) throw new Error(`Subscription request failed (HTTP ${subRes.status})`);
+          const subData = await subRes.json();
+          if (cancelled) return;
+          setCurrentSubscription(subData.subscription || null);
+          setShopifyDomain(subData.shopifyDomain || null);
+          setBillingMode(subData.billingMode || 'none');
+        } else {
+          setBillingMode('none');
         }
       } catch (err) {
+        if (cancelled) return;
         console.error('Error fetching billing data:', err);
-        setError('Failed to load billing information');
+        setError('Failed to load billing information. Refresh the page to try again.');
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
 
-    if (!tenantLoading) {
+    // The store list loads before the selected store is known; wait for the selection.
+    if (!tenantLoading && (storeId || stores.length === 0)) {
       fetchData();
     }
-  }, [storeId, tenantLoading]);
+    return () => {
+      cancelled = true;
+    };
+  }, [storeId, tenantLoading, stores.length]);
 
   const handleSubscribe = async (planId: string) => {
     setSelectedPlanId(planId);
@@ -271,11 +309,12 @@ export default function BillingPage() {
       <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <h1 className="text-2xl font-bold sm:text-3xl">Billing & Subscription</h1>
         <div className="flex flex-wrap items-center gap-2">
-          {isShopifyStore ? (
+          {isShopifyStore && (
             <Badge variant="outline" className="text-sm px-3 py-1 bg-green-50 border-green-300 text-green-700">
               Shopify Billing (USD)
             </Badge>
-          ) : (
+          )}
+          {billingMode === 'razorpay' && (
             <Badge variant="outline" className="text-sm px-3 py-1 bg-indigo-50 border-indigo-300 text-indigo-700">
               ₹ INR · Razorpay
             </Badge>
@@ -286,9 +325,9 @@ export default function BillingPage() {
       {/* Shopify billing notice */}
       {isShopifyStore && (
         <div className="rounded-lg bg-green-50 border border-green-200 px-4 py-3 text-sm text-green-800">
-          <strong>Shopify Billing:</strong> Plans are managed through Shopify. Click
-          Subscribe to choose a plan on Shopify and approve the charge — your subscription
-          then activates automatically.
+          <strong>Billed by Shopify.</strong> You choose, change or cancel a plan on Shopify&apos;s plan page
+          {shopifyDomain ? <> for <strong>{shopifyDomain}</strong></> : null}. Sign in to Shopify with an
+          account that can manage apps on this store.
         </div>
       )}
 
@@ -389,12 +428,14 @@ export default function BillingPage() {
       <Tabs defaultValue="plans" className="space-y-6">
         <TabsList>
           <TabsTrigger value="plans">Plans</TabsTrigger>
-          <TabsTrigger value="usage">Usage & Costs</TabsTrigger>
+          <TabsTrigger value="usage">{billingMode === 'razorpay' ? 'Usage & Costs' : 'Usage'}</TabsTrigger>
           <TabsTrigger value="payments">Payment History</TabsTrigger>
         </TabsList>
 
         <TabsContent value="plans" className="space-y-6">
-          {plans.length === 0 ? (
+          {billingMode === 'none' ? (
+            <InstallFromShopify title="Install DorZa from Shopify to choose a plan" />
+          ) : billingMode === null ? null : plans.length === 0 ? (
             <div className="text-center py-12 text-gray-500">
               <p>No plans available yet.</p>
             </div>
@@ -415,7 +456,7 @@ export default function BillingPage() {
 
         <TabsContent value="usage">
           {storeId ? (
-            <UsageDashboard storeId={storeId} />
+            <UsageDashboard storeId={storeId} showCosts={billingMode === 'razorpay'} />
           ) : (
             <div className="text-center py-12 text-gray-500">
               <p>Subscribe to a plan to see usage analytics.</p>
@@ -438,8 +479,12 @@ export default function BillingPage() {
       <Dialog open={checkoutDialogOpen} onOpenChange={setCheckoutDialogOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Subscribe to {selectedPlan?.name}</DialogTitle>
-            <DialogDescription>Review your plan and complete checkout</DialogDescription>
+            <DialogTitle>{isShopifyStore ? `Choose ${selectedPlan?.name ?? 'a plan'} on Shopify` : `Subscribe to ${selectedPlan?.name ?? ''}`}</DialogTitle>
+            <DialogDescription>
+              {isShopifyStore
+                ? `Shopify opens its plan page for ${shopifyDomain || 'your store'}. Select ${selectedPlan?.name ?? 'your plan'} there and approve it. If Shopify says you don't have permission, sign in with an account that has access to this store.`
+                : 'Review your plan and complete checkout'}
+            </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 py-2">
@@ -512,7 +557,7 @@ export default function BillingPage() {
                   Processing...
                 </>
               ) : isShopifyStore ? (
-                `Subscribe via Shopify — ${currSymbol}${(discount ? finalPrice : originalPrice).toFixed(2)}`
+                'Continue to Shopify'
               ) : (
                 `Pay ${currSymbol}${(discount ? finalPrice : originalPrice).toFixed(2)}`
               )}

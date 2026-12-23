@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 
 import CampaignCard from '@/components/campaigns/CampaignCard';
-import { SandboxBanner } from '@/components/whatsapp/SandboxBanner';
+import { ConnectWhatsAppBanner } from '@/components/whatsapp/ConnectWhatsAppBanner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PageContainer } from '@/components/layout/PageLayout';
@@ -179,7 +179,7 @@ export default function CampaignsPage() {
 
   return (
     <PageContainer className="space-y-4 sm:space-y-6">
-      <SandboxBanner />
+      <ConnectWhatsAppBanner />
       {/* Header */}
       <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm sm:p-6">
         <div className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">

@@ -30,7 +30,7 @@ function statusText(sync: SyncInfo['sync']) {
   return sync.initialDoneAt ? 'Syncing automatically' : 'Importing customers';
 }
 
-/** Each store's own Shopify custom app for copying customers into Contacts. */
+/** Super Admin only. Each store's own Shopify custom app for copying customers into Contacts. */
 export function CustomerSyncSettings({ storeId }: { storeId: string }) {
   const [info, setInfo] = useState<SyncInfo | null>(null);
   const [failed, setFailed] = useState(false);
@@ -40,7 +40,7 @@ export function CustomerSyncSettings({ storeId }: { storeId: string }) {
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch('/api/settings/customer-sync', { headers: { 'x-store-id': storeId } });
+      const res = await fetch(`/api/admin/stores/${storeId}/customer-sync`);
       if (!res.ok) throw new Error();
       const data: SyncInfo = await res.json();
       setInfo(data);
@@ -57,9 +57,9 @@ export function CustomerSyncSettings({ storeId }: { storeId: string }) {
     event.preventDefault();
     setSaving(true);
     try {
-      const res = await fetch('/api/settings/customer-sync', {
+      const res = await fetch(`/api/admin/stores/${storeId}/customer-sync`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json', 'x-store-id': storeId },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ clientId, clientSecret }),
       });
       const data = await res.json().catch(() => ({}));
@@ -77,7 +77,7 @@ export function CustomerSyncSettings({ storeId }: { storeId: string }) {
   const sync = info?.sync ?? null;
 
   return (
-    <div className="mt-6 bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+    <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
       <div className="bg-gradient-to-r from-gray-50 to-gray-100 px-6 md:px-8 py-5 border-b border-gray-200 flex items-center gap-3">
         <div className="w-10 h-10 shrink-0 bg-green-100 rounded-lg flex items-center justify-center">
           <Users className="h-6 w-6 text-green-700" />

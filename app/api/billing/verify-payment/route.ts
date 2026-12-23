@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { getCurrentStoreId } from '@/lib/tenant/api-helpers';
+import { getStoreBillingMode } from '@/lib/billing-mode';
 import { verifyRazorpayPaymentSignature } from '@/lib/razorpay';
 
 export const dynamic = 'force-dynamic';
@@ -22,6 +23,14 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: 'Store not found' },
         { status: 404 }
+      );
+    }
+
+    const { mode } = await getStoreBillingMode(storeId);
+    if (mode !== 'razorpay') {
+      return NextResponse.json(
+        { error: 'This store is not billed through Razorpay. If you were charged, please contact support.' },
+        { status: 403 }
       );
     }
 

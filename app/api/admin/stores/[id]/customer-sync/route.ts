@@ -1,10 +1,14 @@
 export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getCurrentStoreId } from '@/lib/tenant/api-helpers';
+import { requireAdmin } from '@/lib/auth/admin-auth';
 import { prisma } from '@/lib/prisma';
 import { getBaseUrl } from '@/lib/utils/getBaseUrl';
 import { saveCustomerSyncApp } from '@/lib/shopify/customer-sync';
+
+type Context = { params: Promise<{ id: string }> };
+
+const isUnauthorized = (error: unknown) => error instanceof Error && error.message === 'Admin authentication required';
 
 /** This store's customer sync app and import progress. The secret is never sent back. */
 async function describe(storeId: string) {
@@ -19,21 +23,26 @@ async function describe(storeId: string) {
   return { success: true, sync, appUrl: `${base}/install`, redirectUrl: `${base}/callback` };
 }
 
-export async function GET(request: NextRequest) {
+export async function GET(request: NextRequest, { params }: Context) {
   try {
-    const storeId = await getCurrentStoreId(request);
-    if (!storeId) return NextResponse.json({ error: 'Store not found' }, { status: 401 });
+    await requireAdmin(request);
+    const { id: storeId } = await params;
+    const store = await prisma.store.findUnique({ where: { id: storeId }, select: { id: true } });
+    if (!store) return NextResponse.json({ error: 'Store not found' }, { status: 404 });
     return NextResponse.json(await describe(storeId));
   } catch (error) {
+    if (isUnauthorized(error)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     console.error('[customer-sync] settings load failed:', error instanceof Error ? error.message : error);
     return NextResponse.json({ error: 'Could not load customer sync settings' }, { status: 500 });
   }
 }
 
-export async function PUT(request: NextRequest) {
+export async function PUT(request: NextRequest, { params }: Context) {
   try {
-    const storeId = await getCurrentStoreId(request);
-    if (!storeId) return NextResponse.json({ error: 'Store not found' }, { status: 401 });
+    await requireAdmin(request);
+    const { id: storeId } = await params;
+    const store = await prisma.store.findUnique({ where: { id: storeId }, select: { id: true } });
+    if (!store) return NextResponse.json({ error: 'Store not found' }, { status: 404 });
     const body = await request.json().catch(() => ({}));
     const clientId = typeof body.clientId === 'string' ? body.clientId.trim() : '';
     const clientSecret = typeof body.clientSecret === 'string' ? body.clientSecret.trim() : '';
@@ -50,6 +59,7 @@ export async function PUT(request: NextRequest) {
     await saveCustomerSyncApp(storeId, clientId, clientSecret);
     return NextResponse.json(await describe(storeId));
   } catch (error) {
+    if (isUnauthorized(error)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     console.error('[customer-sync] settings save failed:', error instanceof Error ? error.message : error);
     return NextResponse.json({ error: 'Could not save the app details' }, { status: 500 });
   }

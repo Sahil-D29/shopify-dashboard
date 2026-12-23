@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { isShopifyBilledStore, SHOPIFY_BILLING_STORE_SELECT } from '@/lib/shopify-billing';
+import { getStoreBillingMode } from '@/lib/billing-mode';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { getCurrentStoreId } from '@/lib/tenant/api-helpers';
@@ -24,17 +24,12 @@ export async function GET(request: NextRequest) {
     const storeId = await getCurrentStoreId(request);
     if (!storeId) {
       // New users may not have a store yet — return empty data
-      return NextResponse.json({ subscription: null, usage: null });
+      return NextResponse.json({ subscription: null, usage: null, billingMode: 'none', isShopifyStore: false });
     }
 
-    // Check if this is a Shopify-billed store
-    const store = await prisma.store.findUnique({
-      where: { id: storeId },
-      select: SHOPIFY_BILLING_STORE_SELECT,
-    });
-
-    // Shopify-billed (App Store install) or Razorpay. Returned even when there's no subscription yet.
-    const isShopifyStore = !!store && isShopifyBilledStore(store);
+    // Returned even when there's no subscription yet, so the page knows which prices to show.
+    const { mode: billingMode, shopifyDomain } = await getStoreBillingMode(storeId);
+    const isShopifyStore = billingMode === 'shopify';
 
     // Shopify is the source of truth for Managed Pricing. Reconcile the local
     // record against Shopify's actual subscription before returning so the page
@@ -53,7 +48,7 @@ export async function GET(request: NextRequest) {
 
     if (!subscription) {
       // No subscription yet — normal for new users, but still return correct isShopifyStore
-      return NextResponse.json({ subscription: null, usage: null, isShopifyStore });
+      return NextResponse.json({ subscription: null, usage: null, billingMode, shopifyDomain, isShopifyStore });
     }
 
     // Get plan features
@@ -64,7 +59,7 @@ export async function GET(request: NextRequest) {
     // Orphaned subscription (plan no longer exists, e.g. a stale "advance" row):
     // present it as "no active plan" rather than showing a phantom plan.
     if (!plan) {
-      return NextResponse.json({ subscription: null, usage: null, isShopifyStore });
+      return NextResponse.json({ subscription: null, usage: null, billingMode, shopifyDomain, isShopifyStore });
     }
 
     // Get usage metrics for current period
@@ -79,6 +74,8 @@ export async function GET(request: NextRequest) {
     });
 
     return NextResponse.json({
+      billingMode,
+      shopifyDomain,
       isShopifyStore,
       subscription: {
         id: subscription.id,

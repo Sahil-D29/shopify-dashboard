@@ -2,6 +2,7 @@ export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
+import { isShopifyBilledStore } from '@/lib/shopify-billing';
 import { prisma } from '@/lib/prisma';
 import { getTenantStoreId, validateTenantAccess } from '@/lib/tenant/tenant-middleware';
 
@@ -59,6 +60,8 @@ export async function GET(request: NextRequest) {
       installedAt: true,
       isActive: true,
       accessToken: true,
+      installSource: true,
+      refreshToken: true,
     } as const;
 
     const connectedStoreWhere = {
@@ -102,6 +105,8 @@ export async function GET(request: NextRequest) {
         domain: store!.shopifyDomain,
         name: store!.storeName,
         scope: store!.scope,
+        // 'app' = installed from Shopify; 'direct' = connected for the merchant by our team.
+        connection: isShopifyBilledStore(store!) ? 'app' : 'direct',
         connectedAt: store!.installedAt?.toISOString() || new Date().toISOString(),
       },
     });

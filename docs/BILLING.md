@@ -1,7 +1,15 @@
 # Billing & Payment System
 
 ## Overview
-Dual payment gateway: **Razorpay** (INR) and **Stripe** (USD). Users select currency on the billing page, which determines the gateway.
+`getStoreBillingMode()` (`lib/billing-mode.ts`) decides how a store pays. The checkout, payment verification and subscription routes all enforce it:
+
+| Mode | Stores | What the billing page shows |
+|---|---|---|
+| `shopify` | Installed from the Shopify App Store | USD plans. Every change, including Free, happens on Shopify's plan page |
+| `razorpay` | Connected or approved by our team in Super Admin, or already paying through Razorpay | INR plans |
+| `none` | Everyone else, such as a new WhatsApp-only sign-up | Install from Shopify, no prices |
+
+To let a client without an App Store install pay by Razorpay: Super Admin > Stores > the store > Direct client connection > Allow Razorpay.
 
 ## Architecture
 ```
@@ -57,7 +65,7 @@ Billing Page (app/billing/page.tsx)
 7. Webhook handler creates/updates Subscription + Payment records
 
 ## Free Plan
-If selected plan price is 0, checkout API immediately creates subscription with status ACTIVE (no payment gateway involved).
+On Razorpay stores, if the selected plan price is 0, checkout API immediately creates subscription with status ACTIVE (no payment gateway involved).
 
 ## Database Models
 - **PlanFeature** — plan definitions (planId, name, price, priceINR, messagesPerMonth, etc.)
@@ -111,10 +119,9 @@ To grant a reviewer a discounted/free subscription on the Shopify path:
    subscription syncs to the dashboard (and is reconciled on every billing load).
 
 ### Free plan
-The Free plan activates locally with `billingProvider: 'free'` and **no charge**
-(no Shopify/Razorpay/Stripe call). A matching free tier should also exist in
-Managed Pricing for hosted-page consistency, but since it is $0 there is no
-charge to approve — local activation is the source of truth.
+On Razorpay stores the Free plan activates locally with `billingProvider: 'free'`. On Shopify stores the
+merchant picks Free on Shopify's plan page, so a `free` plan must exist in Managed Pricing. Activating it
+locally would leave the old Shopify charge running.
 
 ## Source of truth & reconciliation
 For Shopify stores, **Shopify is the source of truth**. `reconcileShopifySubscription()`

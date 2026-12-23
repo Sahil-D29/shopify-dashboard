@@ -1,18 +1,14 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { FlaskConical } from 'lucide-react';
+import { MessageCircle } from 'lucide-react';
 
 import { useTenant } from '@/lib/tenant/tenant-context';
 
-/**
- * Shows a clear banner when WhatsApp is not connected for the current store —
- * i.e. Sandbox mode is active and messages are simulated, not delivered. Keeps
- * the behaviour transparent for merchants (and app reviewers).
- */
-export function SandboxBanner() {
+/** Tells the merchant that nothing can be sent until this store has a WhatsApp number. */
+export function ConnectWhatsAppBanner() {
   const { currentStore } = useTenant();
-  const [sandbox, setSandbox] = useState(false);
+  const [notConnected, setNotConnected] = useState(false);
 
   useEffect(() => {
     const url = currentStore?.id
@@ -23,25 +19,22 @@ export function SandboxBanner() {
       : undefined;
     fetch(url, { headers, cache: 'no-store' })
       .then(r => r.json())
-      .then(d => setSandbox(!(d?.isConfigured || d?.config?.isConfigured)))
+      .then(d => setNotConnected(!(d?.isConfigured || d?.config?.isConfigured)))
       .catch(() => {});
   }, [currentStore?.id]);
 
-  if (!sandbox) return null;
+  if (!notConnected) return null;
 
   return (
     <div className="mb-4 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
-      <FlaskConical className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+      <MessageCircle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
       <div className="text-sm text-amber-800">
-        <p className="font-semibold">Sandbox mode active</p>
+        <p className="font-semibold">Connect WhatsApp to send messages</p>
         <p className="mt-0.5 leading-relaxed">
-          WhatsApp isn&apos;t connected, so messages are <strong>simulated</strong> (not
-          actually delivered). You can still build and run campaigns, journeys, and cart
-          recovery end-to-end to explore every feature.{' '}
+          You can build campaigns, templates and journeys now. Messages are sent once this store has a WhatsApp number.{' '}
           <a href="/settings?tab=whatsapp" className="font-medium underline">
             Connect WhatsApp
-          </a>{' '}
-          to send real messages.
+          </a>
         </p>
       </div>
     </div>

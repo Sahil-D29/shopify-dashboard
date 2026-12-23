@@ -67,7 +67,7 @@ export function validateWhatsAppConfig(config: WhatsAppActionConfig, definition?
         errors.push({
           step: 'template',
           field: 'templateStatus',
-          message: 'Template must be APPROVED for production use. Use sandbox mode for testing.',
+          message: 'This template is not approved yet. WhatsApp only sends approved templates.',
         });
       }
     }

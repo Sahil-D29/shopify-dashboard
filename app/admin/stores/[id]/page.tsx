@@ -22,6 +22,7 @@ import {
   Globe, Mail, Calendar, Shield, Loader2, UserPlus, Activity,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { DirectConnection } from '@/components/admin/DirectConnection';
 
 interface StoreDetail {
   id: string;
@@ -100,9 +101,9 @@ export default function StoreDetailPage() {
       const res = await fetch(`/api/admin/stores/${storeId}`);
       if (!res.ok) throw new Error('Failed to load store');
       const data = await res.json();
-      setStore(data);
-      setEditStatus(data.status || 'active');
-      setEditPlan(data.plan || 'free');
+      setStore(data.store);
+      setEditStatus(data.store.status || 'active');
+      setEditPlan(data.store.plan || 'free');
     } catch (error) {
       toast.error('Failed to load store details');
     } finally {
@@ -276,6 +277,7 @@ export default function StoreDetailPage() {
           <TabsTrigger value="overview"><Store className="h-4 w-4 mr-1" /> Overview</TabsTrigger>
           <TabsTrigger value="team"><Users className="h-4 w-4 mr-1" /> Team ({members.length})</TabsTrigger>
           <TabsTrigger value="stats"><BarChart3 className="h-4 w-4 mr-1" /> Stats</TabsTrigger>
+          <TabsTrigger value="connection"><Shield className="h-4 w-4 mr-1" /> Direct client connection</TabsTrigger>
           <TabsTrigger value="settings"><Settings className="h-4 w-4 mr-1" /> Settings</TabsTrigger>
         </TabsList>
 
@@ -297,6 +299,11 @@ export default function StoreDetailPage() {
               <div className="flex justify-between"><span className="text-muted-foreground">Created</span><span>{new Date(store.createdAt).toLocaleDateString()}</span></div>
             </CardContent>
           </Card>
+        </TabsContent>
+
+        {/* Direct client connection: manual token and customer sync, never shown to merchants */}
+        <TabsContent value="connection">
+          <DirectConnection storeId={storeId} onSaved={fetchStore} />
         </TabsContent>
 
         {/* Team Tab */}

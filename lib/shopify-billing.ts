@@ -46,6 +46,41 @@ export function looksLikeAppStoreInstall(store: {
   return granted[0] === 'write_products' && granted.includes('write_orders') && granted.includes('write_customers');
 }
 
+export type BillingMode = 'shopify' | 'razorpay' | 'none';
+
+/** Stores our own team connected or approved from Super Admin. */
+const DIRECT_INSTALL_SOURCES = ['custom_token', 'manual', 'direct'];
+
+/**
+ * How a store pays for DorZa.
+ *
+ * - `shopify`: installed from the Shopify App Store. Shopify requires every charge to go through it.
+ * - `razorpay`: a direct client set up by our team, or a store that already pays through Razorpay.
+ * - `none`: no way to pay yet. The merchant has to install DorZa from Shopify first.
+ */
+export function billingModeForStore(
+  store:
+    | {
+        shopifyDomain?: string | null;
+        accessToken?: string | null;
+        installSource?: string | null;
+        refreshToken?: string | null;
+        scope?: string | null;
+      }
+    | null
+    | undefined,
+  hasRazorpaySubscription = false,
+): BillingMode {
+  if (!store) return 'none';
+  if (isShopifyBilledStore(store)) return 'shopify';
+  if (hasRazorpaySubscription) return 'razorpay';
+  if (store.installSource) return DIRECT_INSTALL_SOURCES.includes(store.installSource) ? 'razorpay' : 'none';
+  // Connected before installSource existed, and not an App Store install: a pasted-token client.
+  const domain = store.shopifyDomain || '';
+  const isRealShop = domain.endsWith('.myshopify.com') && !domain.startsWith('default-');
+  return isRealShop && store.accessToken ? 'razorpay' : 'none';
+}
+
 /** Prisma `select` with every field isShopifyBilledStore needs. */
 export const SHOPIFY_BILLING_STORE_SELECT = {
   shopifyDomain: true,

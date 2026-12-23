@@ -426,7 +426,7 @@ export function TemplateGallery({
               </Button>
               {resolvedSelectedTemplate?.status !== "APPROVED" && (
                 <p className="mt-2 text-xs text-center text-[#8B7F76]">
-                  Only APPROVED templates can be used in production. Use sandbox mode for testing.
+                  WhatsApp only sends approved templates. Meta usually reviews new ones within 24 hours.
                 </p>
               )}
             </>

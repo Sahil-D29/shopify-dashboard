@@ -1,10 +1,10 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useSession } from 'next-auth/react';
-import { Loader2, Sparkles, Store, ShoppingBag, CheckCircle2, ArrowRight, ExternalLink, SkipForward } from 'lucide-react';
-import { StoreConfigManager } from '@/lib/store-config';
+import { Loader2, Sparkles, Store, ShoppingBag, CheckCircle2, ArrowRight, SkipForward } from 'lucide-react';
+import InstallFromShopify from '@/components/shopify/InstallFromShopify';
 
 export default function OnboardingPage() {
   const router = useRouter();
@@ -19,8 +19,6 @@ export default function OnboardingPage() {
   const [error, setError] = useState('');
 
   // Shopify connect state
-  const [shopDomain, setShopDomain] = useState('');
-  const [shopifyConnecting, setShopifyConnecting] = useState(false);
   const [shopifyConnected, setShopifyConnected] = useState(false);
   const [connectedStoreName, setConnectedStoreName] = useState('');
   const [connectedDomain, setConnectedDomain] = useState('');
@@ -31,21 +29,8 @@ export default function OnboardingPage() {
     const storeId = searchParams.get('storeId');
     const shopDomainParam = searchParams.get('shopDomain');
     const shopName = searchParams.get('shopName');
-    const token = searchParams.get('token');
 
     if (success === 'shopify_connected' && storeId) {
-      // Returned from Shopify OAuth → save config to localStorage
-      if (shopDomainParam && token) {
-        try {
-          StoreConfigManager.saveConfig({
-            shopUrl: shopDomainParam,
-            accessToken: token,
-            apiKey: process.env.NEXT_PUBLIC_SHOPIFY_API_KEY || '',
-            apiSecret: '',
-          });
-        } catch { /* ignore localStorage errors */ }
-      }
-
       setStep(2);
       setShopifyConnected(true);
       setConnectedStoreName(shopName || shopDomainParam || '');
@@ -145,46 +130,6 @@ export default function OnboardingPage() {
     }
   };
 
-  // ── Handle Shopify OAuth connect ─────────────────────────────────────
-  const handleShopifyConnect = useCallback(async () => {
-    let domain = shopDomain.trim().toLowerCase();
-    if (!domain) {
-      setError('Please enter your Shopify store domain');
-      return;
-    }
-
-    // Normalize: "mystore" → "mystore.myshopify.com"
-    if (!domain.includes('.')) {
-      domain = `${domain}.myshopify.com`;
-    }
-    if (!domain.endsWith('.myshopify.com')) {
-      setError('Please enter a valid Shopify store domain (e.g., yourstore or yourstore.myshopify.com)');
-      return;
-    }
-
-    setShopifyConnecting(true);
-    setError('');
-
-    try {
-      const response = await fetch(
-        `/api/auth/shopify?shop=${encodeURIComponent(domain)}&return_to=onboarding`,
-      );
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || 'Failed to generate install URL');
-      }
-
-      const data = await response.json();
-      // Redirect to Shopify to authorize
-      window.location.href = data.installUrl;
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Failed to connect';
-      setError(message);
-      setShopifyConnecting(false);
-    }
-  }, [shopDomain]);
-
   // ── Continue to dashboard ────────────────────────────────────────────
   const handleContinue = () => {
     router.push('/');
@@ -259,7 +204,7 @@ export default function OnboardingPage() {
               ? "Let's get your brand set up in just a moment."
               : shopifyConnected
                 ? 'Your Shopify store is ready to go.'
-                : 'Link your Shopify store with one click.'}
+                : 'Connect it from your Shopify admin.'}
           </p>
         </div>
 
@@ -332,89 +277,8 @@ export default function OnboardingPage() {
             style={{ backgroundColor: '#FFFFFF', borderColor: '#E8E4DE' }}
           >
             <div className="space-y-6">
-              {/* How it works */}
-              <div className="p-4 rounded-xl" style={{ backgroundColor: '#FAF9F6', borderColor: '#E8E4DE' }}>
-                <p className="text-sm font-semibold mb-3" style={{ color: '#4A4139' }}>
-                  How it works:
-                </p>
-                <div className="space-y-2">
-                  {[
-                    'Enter your Shopify store name',
-                    'Authorize on Shopify (secure)',
-                    'Automatically connected — done!',
-                  ].map((text, i) => (
-                    <div key={i} className="flex items-center gap-3">
-                      <div
-                        className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold text-white flex-shrink-0"
-                        style={{ backgroundColor: '#D4A574' }}
-                      >
-                        {i + 1}
-                      </div>
-                      <span className="text-sm" style={{ color: '#4A4139' }}>
-                        {text}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Shop domain input */}
-              <div>
-                <label
-                  htmlFor="shopDomain"
-                  className="block text-sm font-semibold mb-2"
-                  style={{ color: '#4A4139' }}
-                >
-                  Shopify Store Domain
-                </label>
-                <div className="flex gap-2">
-                  <div className="flex-1 relative">
-                    <input
-                      id="shopDomain"
-                      type="text"
-                      value={shopDomain}
-                      onChange={(e) => {
-                        setShopDomain(e.target.value);
-                        if (error) setError('');
-                      }}
-                      onKeyDown={(e) => e.key === 'Enter' && handleShopifyConnect()}
-                      placeholder="yourstore"
-                      disabled={shopifyConnecting}
-                      autoFocus
-                      className="w-full px-4 py-3 rounded-xl border text-base outline-none transition-all focus:ring-2"
-                      style={{
-                        borderColor: error ? '#EF4444' : '#E8E4DE',
-                        color: '#4A4139',
-                        backgroundColor: '#FAF9F6',
-                      }}
-                    />
-                  </div>
-                </div>
-                <p className="mt-1.5 text-xs" style={{ color: '#8B7F76' }}>
-                  Enter your store name (e.g., <strong>yourstore</strong>) or full domain (<strong>yourstore.myshopify.com</strong>)
-                </p>
-                {error && <p className="mt-2 text-sm text-red-500">{error}</p>}
-              </div>
-
-              {/* Connect button */}
-              <button
-                onClick={handleShopifyConnect}
-                disabled={shopifyConnecting || !shopDomain.trim()}
-                className="w-full flex items-center justify-center gap-2 px-4 py-3.5 rounded-xl text-white font-semibold text-base transition-all disabled:opacity-50 disabled:cursor-not-allowed hover:opacity-90"
-                style={{ backgroundColor: '#96BF48' }}
-              >
-                {shopifyConnecting ? (
-                  <>
-                    <Loader2 className="h-5 w-5 animate-spin" />
-                    Redirecting to Shopify...
-                  </>
-                ) : (
-                  <>
-                    <ExternalLink className="h-5 w-5" />
-                    Connect Your Shopify Store
-                  </>
-                )}
-              </button>
+              <InstallFromShopify />
+              {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
 
               {/* Skip */}
               <button

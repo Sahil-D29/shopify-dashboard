@@ -93,6 +93,25 @@ test('billing: only App Store installs are billed through Shopify', async () => 
   assert.equal(isShopifyBilledStore({ ...base, shopifyDomain: 'x.placeholder.io', installSource: null, scope: appScope }), false);
 });
 
+test('billing mode: Shopify installs, direct clients and everyone else', async () => {
+  const { billingModeForStore } = await load();
+  const base = { shopifyDomain: 'shop.myshopify.com', accessToken: 'x', refreshToken: null, scope: 'read_products' };
+  assert.equal(billingModeForStore({ ...base, installSource: 'shopify_app' }), 'shopify');
+  for (const installSource of ['custom_token', 'manual', 'direct']) {
+    assert.equal(billingModeForStore({ ...base, installSource }), 'razorpay');
+  }
+  // A new WhatsApp-only sign-up has to install from Shopify; one that already pays keeps paying.
+  const whatsapp = { shopifyDomain: 'default-1.placeholder.io', accessToken: 'none', installSource: 'whatsapp' };
+  assert.equal(billingModeForStore(whatsapp), 'none');
+  assert.equal(billingModeForStore(whatsapp, true), 'razorpay');
+  // An old Razorpay subscription never takes an App Store install off Shopify billing.
+  assert.equal(billingModeForStore({ ...base, installSource: 'shopify_app' }, true), 'shopify');
+  // Pasted-token clients from before installSource was recorded keep Razorpay.
+  assert.equal(billingModeForStore({ ...base, installSource: null }), 'razorpay');
+  assert.equal(billingModeForStore({ ...base, shopifyDomain: 'x.placeholder.io', installSource: null }), 'none');
+  assert.equal(billingModeForStore(null), 'none');
+});
+
 test('24h window: open only within a day of the last inbound message', async () => {
   const { checkMedia, mediaKindFor, baseMime, keyBelongsToStore, fromStoredRef, toStoredRef, signMediaKey, verifyMediaKey, publicMediaUrl, findMentions, mentionHandle, isShopifyBilledStore, isServiceWindowOpen, SERVICE_WINDOW_MS } = await load();
   const now = Date.now();

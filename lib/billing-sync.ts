@@ -8,7 +8,7 @@ const normalise = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
  * Match a Shopify Managed Pricing plan (by handle and/or subscription name) to
  * one of our PlanFeature rows. Tolerant of handle/name variations.
  */
-async function matchPlan(planHandleOrName: string, subName: string) {
+export async function matchPlan(planHandleOrName: string, subName: string) {
   const handleNorm = normalise(planHandleOrName);
   const subNameNorm = normalise(subName || '');
   const plans = await prisma.planFeature.findMany();
@@ -23,6 +23,43 @@ async function matchPlan(planHandleOrName: string, subName: string) {
     plans.find(p => subNameNorm && normalise(p.name) === subNameNorm) ||
     null
   );
+}
+
+export interface ShopifySub {
+  id: string;
+  name?: string;
+  status?: string;
+  currentPeriodEnd?: string;
+}
+
+export type ConfirmResult =
+  | { outcome: 'active'; sub: ShopifySub }
+  /** Shopify still reports the previous plan, e.g. a downgrade that starts next cycle. */
+  | { outcome: 'scheduled'; sub: ShopifySub }
+  | { outcome: 'free' }
+  | { outcome: 'none' };
+
+/**
+ * After a merchant returns from Shopify's plan page, wait briefly for Shopify to report the plan
+ * they picked. Never reports a plan as active that Shopify doesn't.
+ */
+export async function confirmManagedPlan(options: {
+  readActive: () => Promise<ShopifySub | null>;
+  matches: (sub: ShopifySub) => Promise<boolean>;
+  wantsFree: boolean;
+  attempts?: number;
+  delayMs?: number;
+}): Promise<ConfirmResult> {
+  const { readActive, matches, wantsFree, attempts = 4, delayMs = 1500 } = options;
+  let last: ShopifySub | null = null;
+  for (let i = 0; i < attempts; i++) {
+    if (i > 0) await new Promise(resolve => setTimeout(resolve, delayMs));
+    const sub = await readActive();
+    last = sub && mapShopifyStatus(sub.status || '') === 'ACTIVE' ? sub : null;
+    if (last && (await matches(last))) return { outcome: 'active', sub: last };
+    if (!last && wantsFree) return { outcome: 'free' };
+  }
+  return last ? { outcome: 'scheduled', sub: last } : { outcome: 'none' };
 }
 
 export interface ReconcileResult {

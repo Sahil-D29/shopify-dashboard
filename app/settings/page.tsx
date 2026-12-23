@@ -17,8 +17,8 @@ import {
 import { launchWhatsAppEmbeddedSignup } from '@/lib/whatsapp/embedded-signup-client';
 import { CustomEventsManager } from '@/components/settings/CustomEventsManager';
 import { ApiKeysManager } from '@/components/settings/ApiKeysManager';
-import { CustomerSyncSettings } from '@/components/settings/CustomerSyncSettings';
-import { StoreConfigManager, ShopifyConfig } from '@/lib/store-config';
+import InstallFromShopify from '@/components/shopify/InstallFromShopify';
+import { StoreConfigManager } from '@/lib/store-config';
 import { getWindowStorage } from '@/lib/window-storage';
 import { useTenant } from '@/lib/tenant/tenant-context';
 import { useAppConfig } from '@/components/providers/AppConfigProvider';
@@ -89,25 +89,14 @@ function SettingsContent() {
   // Team tab is now always visible - RBAC is enforced at API level
   
   // Shopify state
-  const [shopifyConfig, setShopifyConfig] = useState<ShopifyConfig>({
-    shopUrl: '',
-    accessToken: '',
-    apiKey: '',
-    apiSecret: '',
-  });
-  const [shopifyLoading, setShopifyLoading] = useState(false);
-  const [shopifyResult, setShopifyResult] = useState<{ success: boolean; message: string } | null>(null);
-  const [showShopifyToken, setShowShopifyToken] = useState(false);
-  const [showShopifySecret, setShowShopifySecret] = useState(false);
-  const [shopifyErrors, setShopifyErrors] = useState<Record<string, string>>({});
   const [isSetupMode, setIsSetupMode] = useState(false);
 
   // OAuth connect state
   const [storeConnected, setStoreConnected] = useState(false);
-  const [connectedStore, setConnectedStore] = useState<{ id: string; domain: string; name: string; connectedAt: string } | null>(null);
-  const [oauthShopDomain, setOauthShopDomain] = useState('');
+  const [connectedStore, setConnectedStore] = useState<{ id: string; domain: string; name: string; connectedAt: string; connection?: 'app' | 'direct' } | null>(null);
   const [oauthConnecting, setOauthConnecting] = useState(false);
-  const [showAdvancedConfig, setShowAdvancedConfig] = useState(false);
+  const [reconnectError, setReconnectError] = useState('');
+  const [showOtherStore, setShowOtherStore] = useState(false);
 
   // WhatsApp state
   const [whatsappConfig, setWhatsappConfig] = useState<WhatsAppConfig>({
@@ -328,21 +317,6 @@ function SettingsContent() {
     
     // Handle OAuth success/error
     if (successParam === 'shopify_connected') {
-      // Save config from OAuth callback params to localStorage
-      const shopDomainParam = searchParams.get('shopDomain');
-      const tokenParam = searchParams.get('token');
-      const shopNameParam = searchParams.get('shopName');
-      if (shopDomainParam && tokenParam) {
-        try {
-          StoreConfigManager.saveConfig({
-            shopUrl: shopDomainParam,
-            accessToken: tokenParam,
-            apiKey: process.env.NEXT_PUBLIC_SHOPIFY_API_KEY || '',
-            apiSecret: '',
-          });
-          setShopifyConfig({ shopUrl: shopDomainParam, accessToken: tokenParam, apiKey: '', apiSecret: '' });
-        } catch { /* ignore */ }
-      }
       toast.success('Store connected successfully!');
       refreshStores();
       setActiveTab('shopify');
@@ -362,11 +336,8 @@ function SettingsContent() {
       }
     }
 
-    // Load Shopify config from localStorage
-    const existingShopify = StoreConfigManager.getConfig();
-    if (existingShopify) {
-      setShopifyConfig(existingShopify);
-    }
+    // Older versions kept the Shopify token in the browser. Remove any copy left behind.
+    StoreConfigManager.clearConfig();
 
     // Load WhatsApp config from server
     loadWhatsAppConfig();
@@ -459,149 +430,17 @@ function SettingsContent() {
     }
   };
 
-  // Shopify functions
-  const validateShopifyForm = (): boolean => {
-    const newErrors: Record<string, string> = {};
-    if (!shopifyConfig.shopUrl.trim()) newErrors.shopUrl = 'Shop URL is required';
-    else if (!StoreConfigManager.validateShopUrl(shopifyConfig.shopUrl)) newErrors.shopUrl = 'Please enter a valid .myshopify.com domain';
-    if (!shopifyConfig.accessToken.trim()) newErrors.accessToken = 'Access token is required';
-    setShopifyErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
-  };
-
-  const handleShopifyTest = async () => {
-    if (!validateShopifyForm()) {
-      setShopifyResult({ success: false, message: 'Please fix the validation errors' });
-      return;
-    }
-    setShopifyLoading(true);
-    setShopifyResult(null);
-    try {
-      const res = await fetch('/api/shopify/test-connection', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(shopifyConfig),
-      });
-      const data = await res.json();
-      setShopifyResult({
-        success: res.ok && data?.success,
-        message: res.ok && data?.success ? `Connected to ${shopifyConfig.shopUrl}` : data?.message || 'Connection failed',
-      });
-    } catch (error) {
-      setShopifyResult({ success: false, message: getErrorMessage(error, 'Connection failed') });
-    } finally {
-      setShopifyLoading(false);
-    }
-  };
-
-  const handleShopifySave = async () => {
-    if (!validateShopifyForm()) {
-      setShopifyResult({ success: false, message: 'Please fix the validation errors' });
-      return;
-    }
-    try {
-      // Save to localStorage (client-side)
-      StoreConfigManager.saveConfig(shopifyConfig);
-      
-      // Also save to server-side
-      try {
-        const res = await fetch('/api/settings/shopify', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(shopifyConfig),
-        });
-        const data = await res.json();
-        if (!data.success) {
-          console.warn('Server-side save failed:', data.message);
-          // Continue anyway since client-side save succeeded
-        } else {
-          if (data.store) {
-            setStoreConnected(true);
-            setConnectedStore({
-              id: data.store.id,
-              domain: data.store.shopDomain,
-              name: data.store.name,
-              connectedAt: new Date().toISOString(),
-            });
-          }
-          // Refresh stores and switch to the created/updated store so the switcher shows real name/domain
-          const newStoreId = data?.store?.id as string | undefined;
-          if (newStoreId && newStoreId !== currentStore?.id) {
-            await refreshStores();
-            await switchStore(newStoreId);
-          } else {
-            await refreshStores();
-          }
-        }
-      } catch (error) {
-        console.warn('Error saving to server:', error);
-        // Continue anyway since client-side save succeeded
-      }
-      
-      setShopifyResult({
-        success: true,
-        message: 'Shopify configuration saved!',
-      });
-      
-      // Refresh settings status
-      await checkSettingsStatus();
-      
-      // Check if both configs are now complete (whether in setup mode or not)
-      const newStatus = await fetch('/api/settings/status').then(r => r.json());
-      if (newStatus.success && newStatus.status?.settingsCompleted) {
-        // Automatically mark setup as completed when both configs are saved
-        // This ensures setup completion persists even if user saves configs later
-        if (!StoreConfigManager.isSetupCompleted()) {
-          StoreConfigManager.markSetupCompleted();
-          console.log('[Settings] Setup automatically marked as completed');
-        }
-        
-        // If in setup mode, redirect to dashboard
-        if (isSetupMode) {
-          setTimeout(() => {
-            toast.success('All settings configured! Redirecting to dashboard...');
-            router.push('/');
-          }, 1500);
-        }
-      }
-    } catch (error) {
-      setShopifyResult({ success: false, message: getErrorMessage(error, 'Failed to save') });
-    }
-  };
-
-  const handleShopifyReset = () => {
-    if (!confirm('Reset Shopify configuration?')) return;
-    StoreConfigManager.clearConfig();
-    // Clear setup completion since config is reset
-    StoreConfigManager.clearSetupCompleted();
-    setShopifyConfig({ shopUrl: '', accessToken: '', apiKey: '', apiSecret: '' });
-    setShopifyResult({ success: true, message: 'Configuration reset!' });
-  };
-
-  // OAuth one-click connect
-  const handleOAuthConnect = async () => {
-    let domain = oauthShopDomain.trim().toLowerCase();
-    if (!domain) {
-      setShopifyResult({ success: false, message: 'Please enter your Shopify store domain' });
-      return;
-    }
-    if (!domain.includes('.')) domain = `${domain}.myshopify.com`;
-    if (!domain.endsWith('.myshopify.com')) {
-      setShopifyResult({ success: false, message: 'Enter a valid domain (e.g., yourstore or yourstore.myshopify.com)' });
-      return;
-    }
+  // Ask Shopify to authorize the connected store again.
+  const handleReconnect = async (domain: string) => {
     setOauthConnecting(true);
-    setShopifyResult(null);
+    setReconnectError('');
     try {
       const res = await fetch(`/api/auth/shopify?shop=${encodeURIComponent(domain)}&return_to=settings`);
-      if (!res.ok) {
-        const data = await res.json();
-        throw new Error(data.error || 'Failed to start connection');
-      }
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.installUrl) throw new Error(data.error || 'Could not reach Shopify. Try again.');
       window.location.href = data.installUrl;
     } catch (err: unknown) {
-      setShopifyResult({ success: false, message: getErrorMessage(err, 'Failed to connect') });
+      setReconnectError(getErrorMessage(err, 'Could not reach Shopify. Try again.'));
       setOauthConnecting(false);
     }
   };
@@ -1049,7 +888,7 @@ function SettingsContent() {
                   <div>
                     <h2 className="text-xl font-bold text-gray-900">Shopify Store</h2>
                     <p className="text-sm text-gray-600 mt-1">
-                      {storeConnected ? 'Your store is connected' : 'Connect your Shopify store with one click'}
+                      {storeConnected ? 'Your store is connected' : 'Connect your store from Shopify'}
                     </p>
                   </div>
                   {storeConnected && (
@@ -1079,183 +918,43 @@ function SettingsContent() {
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-3">
-                      <button
-                        onClick={() => {
-                          setOauthShopDomain(connectedStore.domain);
-                          handleOAuthConnect();
-                        }}
-                        className="px-5 py-2.5 border border-gray-300 text-gray-700 font-medium rounded-lg hover:bg-gray-50 transition-colors flex items-center gap-2"
-                      >
-                        <RefreshCcw className="h-4 w-4" />
-                        Reconnect
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* ── Not Connected: OAuth Connect ── */}
-                {!storeConnected && (
-                  <div className="space-y-5">
-                    <div className="p-4 rounded-xl bg-blue-50 border border-blue-100">
-                      <p className="text-sm text-blue-800 font-medium mb-2">One-click connection</p>
-                      <p className="text-xs text-blue-600">
-                        Enter your store name and authorize on Shopify. No API keys needed — we handle everything automatically.
+                    {connectedStore.connection === 'direct' ? (
+                      <p className="text-sm text-gray-600">
+                        The DorZa team connected this store for you. Contact support to change the connection.
                       </p>
-                    </div>
-
-                    <div>
-                      <label className="block text-sm font-semibold text-gray-700 mb-2">
-                        Shopify Store Domain
-                      </label>
-                      <input
-                        type="text"
-                        value={oauthShopDomain}
-                        onChange={(e) => setOauthShopDomain(e.target.value)}
-                        onKeyDown={(e) => e.key === 'Enter' && handleOAuthConnect()}
-                        className="w-full px-4 py-3 text-base border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-green-500 transition-all"
-                        placeholder="yourstore or yourstore.myshopify.com"
-                        disabled={oauthConnecting}
-                      />
-                      <p className="text-xs text-gray-500 mt-1.5">
-                        Just enter your store name — we&apos;ll add .myshopify.com automatically
-                      </p>
-                    </div>
-
-                    <button
-                      onClick={handleOAuthConnect}
-                      disabled={oauthConnecting || !oauthShopDomain.trim()}
-                      className="w-full flex items-center justify-center gap-2 px-6 py-3.5 rounded-lg text-white text-base font-semibold transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-                      style={{ backgroundColor: '#96BF48' }}
-                    >
-                      {oauthConnecting ? (
-                        <>
-                          <Loader2 className="h-5 w-5 animate-spin" />
-                          Redirecting to Shopify...
-                        </>
-                      ) : (
-                        <>
-                          <ExternalLink className="h-5 w-5" />
-                          Connect Your Shopify Store
-                        </>
-                      )}
-                    </button>
-                  </div>
-                )}
-
-                {shopifyResult && (
-                  <div className={`flex items-center gap-2 p-3 rounded-md border ${
-                    shopifyResult.success ? 'bg-green-50 border-green-200 text-green-800' : 'bg-red-50 border-red-200 text-red-800'
-                  }`}>
-                    {shopifyResult.success ? <CheckCircle2 className="h-4 w-4" /> : <XCircle className="h-4 w-4" />}
-                    <span className="text-sm">{shopifyResult.message}</span>
-                  </div>
-                )}
-
-                {/* ── Advanced: Manual Configuration (collapsed) ── */}
-                <div className="pt-4 border-t border-gray-200">
-                  <button
-                    onClick={() => setShowAdvancedConfig(!showAdvancedConfig)}
-                    className="flex items-center gap-2 text-sm text-gray-500 hover:text-gray-700 transition-colors"
-                  >
-                    <Settings className="h-4 w-4" />
-                    {showAdvancedConfig ? 'Hide' : 'Show'} Advanced Manual Configuration
-                  </button>
-
-                  {showAdvancedConfig && (
-                    <div className="mt-4 p-5 rounded-xl border border-gray-200 bg-gray-50 space-y-4">
-                      <p className="text-xs text-gray-500">
-                        Use this only if you have a Custom App with API credentials from the Shopify Partner Dashboard.
-                      </p>
-
-                      <div>
-                        <label className="block text-sm font-semibold text-gray-700 mb-1">Shop URL *</label>
-                        <input
-                          type="text"
-                          value={shopifyConfig.shopUrl}
-                          onChange={(e) => setShopifyConfig(prev => ({ ...prev, shopUrl: e.target.value }))}
-                          className={`w-full px-3 py-2 text-sm border rounded-lg ${shopifyErrors.shopUrl ? 'border-red-500' : 'border-gray-300'}`}
-                          placeholder="your-store.myshopify.com"
-                        />
-                        {shopifyErrors.shopUrl && <p className="text-xs text-red-500 mt-1">{shopifyErrors.shopUrl}</p>}
-                      </div>
-
-                      <div>
-                        <label className="block text-sm font-semibold text-gray-700 mb-1">Access Token *</label>
-                        <div className="relative">
-                          <input
-                            type={showShopifyToken ? 'text' : 'password'}
-                            value={shopifyConfig.accessToken}
-                            onChange={(e) => setShopifyConfig(prev => ({ ...prev, accessToken: e.target.value }))}
-                            className={`w-full px-3 py-2 pr-10 text-sm border rounded-lg ${shopifyErrors.accessToken ? 'border-red-500' : 'border-gray-300'}`}
-                            placeholder="shpat_xxxxx"
-                          />
-                          <button type="button" onClick={() => setShowShopifyToken(!showShopifyToken)} className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
-                            {showShopifyToken ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    ) : (
+                      <div className="space-y-3">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <button
+                            onClick={() => handleReconnect(connectedStore.domain)}
+                            disabled={oauthConnecting}
+                            className="px-5 py-2.5 border border-gray-300 text-gray-700 font-medium rounded-lg hover:bg-gray-50 transition-colors flex items-center gap-2 disabled:opacity-60"
+                          >
+                            {oauthConnecting ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCcw className="h-4 w-4" />}
+                            {oauthConnecting ? 'Opening Shopify...' : 'Reconnect'}
+                          </button>
+                          <button
+                            onClick={() => setShowOtherStore(open => !open)}
+                            aria-expanded={showOtherStore}
+                            className="px-5 py-2.5 text-gray-700 font-medium rounded-lg hover:bg-gray-50 transition-colors"
+                          >
+                            Use a different store
                           </button>
                         </div>
-                        {shopifyErrors.accessToken && <p className="text-xs text-red-500 mt-1">{shopifyErrors.accessToken}</p>}
+                        {reconnectError && <p role="alert" className="text-sm text-red-600">{reconnectError}</p>}
+                        <p className="text-xs text-gray-500">
+                          Reconnect opens {connectedStore.domain}. Sign in to Shopify with an account that has access to it.
+                        </p>
+                        {showOtherStore && <InstallFromShopify title="Connect a different store" />}
                       </div>
+                    )}
+                  </div>
+                )}
 
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div>
-                          <label className="block text-sm font-semibold text-gray-700 mb-1">API Key *</label>
-                          <input
-                            type="text"
-                            value={shopifyConfig.apiKey || ''}
-                            onChange={(e) => setShopifyConfig(prev => ({ ...prev, apiKey: e.target.value }))}
-                            className={`w-full px-3 py-2 text-sm border rounded-lg ${shopifyErrors.apiKey ? 'border-red-500' : 'border-gray-300'}`}
-                            placeholder="xxxxx"
-                          />
-                          {shopifyErrors.apiKey && <p className="text-xs text-red-500 mt-1">{shopifyErrors.apiKey}</p>}
-                        </div>
-                        <div>
-                          <label className="block text-sm font-semibold text-gray-700 mb-1">API Secret *</label>
-                          <div className="relative">
-                            <input
-                              type={showShopifySecret ? 'text' : 'password'}
-                              value={shopifyConfig.apiSecret || ''}
-                              onChange={(e) => setShopifyConfig(prev => ({ ...prev, apiSecret: e.target.value }))}
-                              className={`w-full px-3 py-2 pr-10 text-sm border rounded-lg ${shopifyErrors.apiSecret ? 'border-red-500' : 'border-gray-300'}`}
-                              placeholder="xxxxx"
-                            />
-                            <button type="button" onClick={() => setShowShopifySecret(!showShopifySecret)} className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
-                              {showShopifySecret ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                            </button>
-                          </div>
-                          {shopifyErrors.apiSecret && <p className="text-xs text-red-500 mt-1">{shopifyErrors.apiSecret}</p>}
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-3 pt-2">
-                        <button
-                          onClick={handleShopifyTest}
-                          disabled={shopifyLoading}
-                          className="px-4 py-2 text-sm border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-100 disabled:opacity-50"
-                        >
-                          {shopifyLoading ? <><Loader2 className="inline mr-1 h-3.5 w-3.5 animate-spin" /> Testing...</> : 'Test'}
-                        </button>
-                        <button
-                          onClick={handleShopifySave}
-                          className="flex-1 px-4 py-2 text-sm bg-orange-500 hover:bg-orange-600 text-white font-semibold rounded-lg transition-colors"
-                        >
-                          Save Configuration
-                        </button>
-                        <button
-                          onClick={handleShopifyReset}
-                          className="px-4 py-2 text-sm bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300"
-                        >
-                          Reset
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
+                {!storeConnected && <InstallFromShopify />}
               </div>
             </div>
           )}
-
-          {activeSection === 'shop' && currentStore?.id && <CustomerSyncSettings key={currentStore.id} storeId={currentStore.id} />}
 
           {/* WhatsApp Section */}
           {activeSection === 'wa' && (

@@ -11,7 +11,7 @@ export async function GET(request: NextRequest) {
   const { searchParams } = request.nextUrl;
   const app = await customerSyncAppForShop(searchParams.get('shop'));
   if (!app) {
-    return NextResponse.json({ error: 'Save this app in DorZa under Settings > Shop first, then open the install link again' }, { status: 400 });
+    return NextResponse.json({ error: 'This app is not set up in DorZa yet. Ask your DorZa contact to save it, then open the install link again' }, { status: 400 });
   }
   if (!verifyShopifyQuery(searchParams, app.clientSecret)) {
     return NextResponse.json({ error: 'Open this page from the Shopify install link' }, { status: 400 });

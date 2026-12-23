@@ -20,9 +20,11 @@ interface Subscription {
 
 interface UsageDashboardProps {
   storeId: string;
+  /** Per-message INR costs apply to direct (Razorpay) clients only. */
+  showCosts: boolean;
 }
 
-export default function UsageDashboard({ storeId }: UsageDashboardProps) {
+export default function UsageDashboard({ storeId, showCosts }: UsageDashboardProps) {
   const [usage, setUsage] = useState<UsageData | null>(null);
   const [subscription, setSubscription] = useState<Subscription | null>(null);
   const [loading, setLoading] = useState(true);
@@ -83,12 +85,14 @@ export default function UsageDashboard({ storeId }: UsageDashboardProps) {
               <span className="text-muted-foreground">Messages sent:</span>
               <span className="font-medium">{messagesSent.toLocaleString()}</span>
             </div>
-            <div className="flex justify-between text-sm">
-              <span className="text-muted-foreground">Message markup cost:</span>
-              <span className="font-medium">
-                ₹0.10 × {messagesSent.toLocaleString()} = ₹{messageMarkupCost.toFixed(2)}
-              </span>
-            </div>
+            {showCosts && (
+              <div className="flex justify-between text-sm">
+                <span className="text-muted-foreground">Message markup cost:</span>
+                <span className="font-medium">
+                  ₹0.10 × {messagesSent.toLocaleString()} = ₹{messageMarkupCost.toFixed(2)}
+                </span>
+              </div>
+            )}
             <div className="flex justify-between text-sm">
               <span className="text-muted-foreground">Campaigns used:</span>
               <span className="font-medium">{usage.campaignsUsed}</span>
@@ -97,7 +101,7 @@ export default function UsageDashboard({ storeId }: UsageDashboardProps) {
         </CardContent>
       </Card>
 
-      {usage.dailyCosts && usage.dailyCosts.length > 0 && (
+      {showCosts && usage.dailyCosts && usage.dailyCosts.length > 0 && (
         <Card>
           <CardHeader>
             <CardTitle>Daily Message Cost Trend</CardTitle>
