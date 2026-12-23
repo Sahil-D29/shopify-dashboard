@@ -1,7 +1,7 @@
 import type { ShopifyCustomer } from '@/lib/types/shopify-customer';
 import { SHOPIFY_API_VERSION } from './api-version';
 import {
-  bulkQuery, gid, LINE_ITEM_FIELDS, listQuery, mapCustomer, parseBulk, RESOURCES, searchQuery,
+  bulkQuery, gid, LINE_ITEM_FIELDS, listQuery, mapCustomer, parseBulk, RESOURCES, searchQuery, withoutFields,
   type ListFilters, type Resource,
 } from './resources';
 
@@ -82,6 +82,17 @@ export interface FetchAllOptions {
 
 /** A query that asks for too much at once; the same query with a smaller page can succeed. */
 class TooLargeError extends Error {}
+
+/** Fields were refused and the rest of the answer can't be trusted; ask again without them. */
+class DeniedError extends Error {
+  constructor(message: string, readonly fields: string[]) { super(message); }
+}
+
+/** What Shopify hides on plans without access to customers' personal details. */
+const PERSONAL_FIELDS = ['firstName', 'lastName', 'email', 'phone', 'defaultEmailAddress', 'defaultPhoneNumber', 'defaultAddress', 'shippingAddress'];
+/** Refusing one of these means the list itself is refused. */
+const STRUCTURE = ['nodes', 'node', 'edges', 'pageInfo', 'id'];
+const isDenied = (error: GraphqlError) => error.extensions?.code === 'ACCESS_DENIED' || /access denied|not approved to access/i.test(error.message);
 
 const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_RETRIES = 5;
@@ -201,14 +212,34 @@ class ShopifyClient {
         throw new TooLargeError(`Shopify API Error: ${errors[0]?.message ?? `HTTP ${response.status}`}`);
       }
 
-      const denied = errors.flatMap(({ path }) => path?.findLast((part): part is string => typeof part === 'string') ?? []);
-      const onlyDenied = errors.length > 0 && codes.every(code => code === 'ACCESS_DENIED');
+      const refused = errors.filter(isDenied);
+      const denied = [...new Set(refused.flatMap(({ path }) => path?.findLast((part): part is string => typeof part === 'string') ?? []))];
+      const onlyDenied = errors.length > 0 && refused.length === errors.length;
       const usable = body.data && Object.values(body.data).some(value => value !== null);
       if (!response.ok || !body.data || (errors.length && !(allowDenied && onlyDenied && usable))) {
         const message = [...new Set(errors.map(error => error.message))].slice(0, 3).join('; ') || `HTTP ${response.status}`;
+        // After many refused fields Shopify adds "Too many execution errors" and stops filling in the answer.
+        if (allowDenied && refused.length) throw new DeniedError(`Shopify API Error: ${message}`, denied);
         throw new Error(`Shopify API Error: ${message}`);
       }
       return { data: body.data as T, cost, denied };
+    }
+  }
+
+  /** A read that leaves out the fields Shopify hides. `hidden` remembers them for the next page. */
+  private async read<T = any>(root: string, build: (hidden: Set<string>) => string, variables: Record<string, unknown>, hidden = new Set<string>()): Promise<GraphqlResult<T>> {
+    for (;;) {
+      try {
+        const result = await this.send<T>(build(hidden), variables, true);
+        result.denied.forEach(field => hidden.add(field));
+        return result;
+      } catch (error) {
+        if (!(error instanceof DeniedError) || error.fields.some(field => field === root || STRUCTURE.includes(field))) throw error;
+        const before = hidden.size;
+        error.fields.forEach(field => hidden.add(field));
+        if (hidden.size === before) PERSONAL_FIELDS.forEach(field => hidden.add(field));
+        if (hidden.size === before) throw error;
+      }
     }
   }
 
@@ -239,10 +270,10 @@ class ShopifyClient {
       const first = Math.min(size, left);
       let page: GraphqlResult<Record<string, any>>;
       try {
-        page = await this.send(listQuery(resource, hidden), {
+        page = await this.read(definition.root, fields => listQuery(resource, fields), {
           first, after, query: search ?? null,
           ...(definition.sortKeys && options.newest ? { sortKey: 'CREATED_AT', reverse: true } : {}),
-        }, true);
+        }, hidden);
         failures = 0;
       } catch (error) {
         if (!(error instanceof TooLargeError) || ++failures > 3) throw error;
@@ -252,8 +283,6 @@ class ShopifyClient {
       }
       const list = page.data[definition.root];
       if (!list) throw new Error(`Shopify did not allow access to ${definition.root}.`);
-      // Asking again for fields Shopify hides only adds errors to every page.
-      page.denied.forEach(field => hidden.add(field));
 
       if (resource === 'orders') await this.completeLineItems(list.nodes);
       yield list.nodes.map(definition.map) as T[];
@@ -274,10 +303,9 @@ class ShopifyClient {
     for (const order of orders) {
       let info = order.lineItems?.pageInfo;
       while (info?.hasNextPage) {
-        const { data } = await this.send<any>(
-          `query DorzaOrderItems($id: ID!, $after: String) { order(id: $id) { lineItems(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { ${LINE_ITEM_FIELDS} } } } }`,
-          { id: order.id, after: info.endCursor }, true,
-        );
+        const { data } = await this.read('order',
+          hidden => `query DorzaOrderItems($id: ID!, $after: String) { order(id: $id) { lineItems(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { ${withoutFields(LINE_ITEM_FIELDS, hidden)} } } } }`,
+          { id: order.id, after: info.endCursor });
         order.lineItems.nodes.push(...(data.order?.lineItems.nodes ?? []));
         info = data.order?.lineItems.pageInfo;
       }
@@ -316,13 +344,14 @@ class ShopifyClient {
   /** Null when the export hits a field the app may not read; unlike a page, an export then returns nothing at all. */
   private async exportAll<T>(resource: Resource, filters: ListFilters): Promise<T[] | null> {
     const deadline = Date.now() + 240_000;
-    const { denied } = await this.send(listQuery(resource), { first: 10, after: null, query: searchQuery(resource, filters) ?? null }, true);
+    const hidden = new Set<string>();
+    await this.read(RESOURCES[resource].root, fields => listQuery(resource, fields), { first: 10, after: null, query: searchQuery(resource, filters) ?? null }, hidden);
     const late = () => new Error(`Shopify took too long to return all ${resource}. Please try again.`);
     let id: string | undefined;
     while (!id) {
       const { bulkOperationRunQuery: started } = await this.graphql(
         'mutation DorzaBulk($query: String!) { bulkOperationRunQuery(query: $query, groupObjects: false) { bulkOperation { id } userErrors { message code } } }',
-        { query: bulkQuery(resource, filters, denied) },
+        { query: bulkQuery(resource, filters, hidden) },
       );
       const problem = started.userErrors[0];
       // Shopify runs a few exports per store at a time; wait for a free place.
@@ -369,8 +398,9 @@ class ShopifyClient {
   }
 
   async getCustomer(customerId: string | number): Promise<ShopifyCustomerResponse> {
-    const query = `query DorzaCustomer($id: ID!) { customer(id: $id) { ${RESOURCES.customers.fields(false)} } }`;
-    const { data } = await this.send<any>(query, { id: gid('Customer', customerId) }, true);
+    const { data } = await this.read('customer',
+      hidden => `query DorzaCustomer($id: ID!) { customer(id: $id) { ${withoutFields(RESOURCES.customers.fields(false), hidden)} } }`,
+      { id: gid('Customer', customerId) });
     return { customer: data.customer ? (mapCustomer(data.customer) as ShopifyCustomer) : null };
   }
 
@@ -407,7 +437,7 @@ class ShopifyClient {
     const blank = <T extends object>(value: T) => Object.fromEntries(Object.entries(value).filter(([, item]) => item != null && item !== '')) as Partial<T>;
     const tags = Array.isArray(customer.tags) ? customer.tags : (customer.tags ?? '').split(',').map(tag => tag.trim()).filter(Boolean);
     const result = await this.mutate('customerCreate',
-      'mutation DorzaCustomerCreate($input: CustomerInput!) { customerCreate(input: $input) { customer { id firstName lastName } userErrors { field message } } }',
+      'mutation DorzaCustomerCreate($input: CustomerInput!) { customerCreate(input: $input) { customer { id } userErrors { field message } } }',
       {
         input: {
           ...blank({ firstName: customer.first_name, lastName: customer.last_name, email: customer.email, phone: customer.phone, note: customer.note }),
@@ -420,8 +450,8 @@ class ShopifyClient {
             : {}),
         },
       });
-    const created = mapCustomer(result.customer);
-    return { id: created.id, first_name: created.first_name, last_name: created.last_name };
+    // The names come from the request: some plans refuse to read them back.
+    return { id: mapCustomer(result.customer).id, first_name: customer.first_name ?? null, last_name: customer.last_name ?? null };
   }
 
   /** Adds tags and keeps the ones the customer already has. */

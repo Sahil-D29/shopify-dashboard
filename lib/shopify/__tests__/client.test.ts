@@ -170,3 +170,27 @@ test('webhooks: only missing topics are added, and refusals are reported', async
   assert.deepEqual([result.skipped, result.errors], [['ORDERS_CREATE'], ['ORDERS_PAID: nope']]);
   assert.equal(result.registered.length, REQUIRED_WEBHOOKS.length - 2);
 });
+
+test('plans that hide personal details still list customers, orders and one customer', async () => {
+  // As Shopify answers a Basic store: an error per hidden field, then a notice that cuts the answer short.
+  const basic = (withPath: boolean) => shopify(({ query, variables }) => {
+    const root = query.includes('DorzaCustomer(') ? 'customer' : query.includes('orders(') ? 'orders' : 'customers';
+    const field = ['firstName', 'lastName', 'emailAddress', 'phoneNumber'].find(name => new RegExp(`\\b${name}\\b`).test(query));
+    if (field) {
+      return { body: { data: { [root]: null }, errors: [
+        { message: 'This app is not approved to access the Customer object.', ...(withPath ? { path: [root, 'nodes', 0, field] } : {}), extensions: { code: 'ACCESS_DENIED' } },
+        { message: 'Too many execution errors, max error limit reached. Results truncated' },
+      ] } };
+    }
+    if (root === 'customer') return { body: { data: { customer: person(5) } } };
+    return { body: page(root, [{ ...person(variables.after ? 2 : 1), totalPriceSet: { shopMoney: { amount: '5' } } }], variables.after ? null : 'next') };
+  });
+  for (const withPath of [true, false]) {
+    const { client, calls } = basic(withPath);
+    const people = await client.fetchAll<any>('customers', {}, { max: 10 });
+    assert.deepEqual(people.map(item => [item.id, item.first_name, item.orders_count]), [[1, null, 0], [2, null, 0]]);
+    assert.ok(!calls.at(-1)!.query.includes('firstName'));
+    assert.equal((await client.fetchAll<any>('orders', {}, { max: 10 }))[0].total_price, '5.00');
+    assert.equal((await client.getCustomer(5)).customer!.id, 5);
+  }
+});
