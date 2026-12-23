@@ -33,6 +33,9 @@ export async function proxy(request: NextRequest) {
   const isPublicApi = pathname.startsWith("/api/public");
   // Signed permanent media links (Meta fetches campaign media from these without a session).
   const isPublicMedia = pathname.startsWith("/api/media/public/");
+  // Shopify returns merchants here after they approve a plan. The route checks the session itself
+  // and sends signed-out merchants back through Shopify instead of to a password page.
+  const isBillingReturn = pathname === "/api/billing/shopify-confirm";
   const isApiTracking = pathname === "/api/tracking/events";
   const isShopifyAppProxy = pathname.startsWith("/api/journey-click/");
   // Tracked WhatsApp links (app.dorza.io/l/<code>): opened by customers, no session.
@@ -46,7 +49,7 @@ export async function proxy(request: NextRequest) {
     "/api/test-route",
   ].includes(pathname);
 
-  if (isApiAuth || isApiHealth || isApiWebhook || isApiCron || isPublicApi || isPublicMedia || isApiTracking || isShopifyAppProxy || isTrackedLink || isDisabledDebugApi || isApiAdminAuth) {
+  if (isApiAuth || isApiHealth || isApiWebhook || isApiCron || isPublicApi || isPublicMedia || isApiTracking || isShopifyAppProxy || isTrackedLink || isDisabledDebugApi || isApiAdminAuth || isBillingReturn) {
     return NextResponse.next();
   }
 
