@@ -125,6 +125,15 @@ export type ConditionField =
   | 'email_opened'
   | 'email_clicked'
   | 'accepts_marketing'
+  | 'buyer_type'
+  | 'wa_opt_in_status'
+  | 'wa_message_received'
+  | 'campaign_delivered_specific'
+  | 'campaign_failed_specific'
+  | 'campaign_replied_specific'
+  | 'in_segment'
+  | 'in_journey'
+  | `event_${string}`
   // Custom Events
   | `custom_event:${string}`
   // Contact custom field (from CSV import / custom fields): `contact_field:custom_birthday`
@@ -152,19 +161,33 @@ export type ConditionOperator =
   | 'is_true'
   | 'is_false'
   | 'in'
-  | 'not_in';
+  | 'not_in'
+  // Whole-value matching against a list (tags, sources, places)
+  | 'has_any'
+  | 'has_all'
+  | 'has_none'
+  // Dates: the range is in `timeWindow`
+  | 'in_range'
+  | 'not_in_range';
 
 export type LogicalOperator = 'AND' | 'OR';
 
 // Sub-filter system for nested conditions
 export interface TimeWindow {
-  amount: number;
-  unit: 'days' | 'weeks' | 'months';
+  /** Missing on conditions saved before the picker existed: those mean "in the last". */
+  mode?: 'today' | 'last' | 'exactly' | 'between' | 'before' | 'after' | 'on' | 'this_month' | 'previous_month';
+  amount?: number;
+  unit?: 'days' | 'weeks' | 'months';
+  /** India calendar days, YYYY-MM-DD. `from` is also the single date of before / after / on. */
+  from?: string;
+  to?: string;
 }
 
 export interface FrequencyQualifier {
-  type: 'at_least' | 'at_most' | 'exactly';
+  type: 'at_least' | 'at_most' | 'exactly' | 'between';
   count: number;
+  /** Upper end, only for `between`. */
+  max?: number;
 }
 
 export interface SubFilter {
@@ -191,6 +214,8 @@ export interface SegmentGroup {
   id: string;
   conditions: SegmentCondition[];
   groupOperator: LogicalOperator;
+  /** How this group joins the one before it. The builder keeps it the same on every group. */
+  joinOperator?: LogicalOperator;
 }
 
 export interface CustomerSegment {

@@ -28,17 +28,17 @@ export function splitAudience<T extends Person>(people: T[], optedOut: Set<strin
   const recipients: T[] = [];
   const invalidPhone: T[] = [];
   const seen = new Set<string>();
-  let optedOutCount = 0;
-  let duplicates = 0;
+  const optedOutPeople: T[] = [];
+  const duplicatePeople: T[] = [];
   for (const person of people) {
     const phone = personPhone(person);
     if (!phone || !isValidPhone(phone)) invalidPhone.push(person);
-    else if (optedOut.has(phone)) optedOutCount++;
-    else if (seen.has(phone)) duplicates++;
+    else if (optedOut.has(phone)) optedOutPeople.push(person);
+    else if (seen.has(phone)) duplicatePeople.push(person);
     else {
       seen.add(phone);
       recipients.push(person);
     }
   }
-  return { recipients, invalidPhone, optedOut: optedOutCount, duplicates };
+  return { recipients, invalidPhone, optedOutPeople, duplicatePeople, optedOut: optedOutPeople.length, duplicates: duplicatePeople.length };
 }

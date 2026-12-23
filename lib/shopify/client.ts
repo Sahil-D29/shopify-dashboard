@@ -364,15 +364,17 @@ class ShopifyClient {
     return this.request<T>(`/${parent}/${parentId}/${child}.json${qs ? `?${qs}` : ''}`);
   }
 
-  async fetchAll<T = unknown>(resource: string, params?: Record<string, unknown>): Promise<T[]> {
+  /** With `complete`, a list too long to finish is an error instead of a silently shorter list. */
+  async fetchAll<T = unknown>(resource: string, params?: Record<string, unknown>, options: { complete?: boolean } = {}): Promise<T[]> {
     const items: T[] = [];
     let pageInfo: string | undefined = undefined;
     // Defensive caps so pagination can never loop forever (each request is also timeout-guarded).
-    const MAX_PAGES = 100;
-    const DEADLINE = Date.now() + 60000; // 60s overall budget
+    const MAX_PAGES = options.complete ? 400 : 100;
+    const DEADLINE = Date.now() + (options.complete ? 180000 : 60000); // overall budget
     let pages = 0;
     do {
       if (pages++ >= MAX_PAGES || Date.now() > DEADLINE) {
+        if (options.complete) throw new Error(`Shopify took too long to return all ${resource}. Please try again.`);
         console.warn(`[Shopify] fetchAll(${resource}) hit pagination cap (pages=${pages}) — returning partial results`);
         break;
       }

@@ -3,7 +3,6 @@
 import { useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
@@ -11,9 +10,10 @@ import {
   Check, ChevronsUpDown, Search,
   User, ShoppingCart, Package, MessageCircle, Target,
   GitBranch, Zap, MessageSquare, Contact, Activity,
-  MousePointer, BarChart3, Brain, ShoppingBag, Webhook,
+  MousePointer, BarChart3, Brain, ShoppingBag, Webhook, Star,
 } from 'lucide-react';
 import {
+  MOST_USED_FIELDS,
   SEGMENT_FIELD_GROUPS,
   type SegmentFieldOption,
 } from '@/lib/constants/segment-fields';
@@ -23,7 +23,7 @@ import { EventSourceBadges } from '@/components/events/EventSourceBadges';
 const ICON_MAP: Record<string, React.ElementType> = {
   User, ShoppingCart, Package, MessageCircle, Target,
   GitBranch, Zap, MessageSquare, Contact, Activity,
-  MousePointer, BarChart3, Brain, ShoppingBag, Webhook,
+  MousePointer, BarChart3, Brain, ShoppingBag, Webhook, Star,
 };
 
 interface FieldSelectProps {
@@ -38,7 +38,10 @@ export function FieldSelect({ value, onValueChange, className }: FieldSelectProp
   const [activeGroup, setActiveGroup] = useState<string | null>(null);
 
   const { options, optionsByGroup, getOption } = useSegmentFields();
-  const grouped = optionsByGroup;
+  const grouped = useMemo<Record<string, SegmentFieldOption[]>>(() => ({
+    'Most used': MOST_USED_FIELDS.map(getOption).filter((option): option is SegmentFieldOption => Boolean(option)),
+    ...optionsByGroup,
+  }), [optionsByGroup, getOption]);
 
   const selectedField = getOption(value);
   const displayLabel = selectedField?.label || 'Select field...';
@@ -49,14 +52,14 @@ export function FieldSelect({ value, onValueChange, className }: FieldSelectProp
 
     const term = search.toLowerCase();
     const result: Record<string, SegmentFieldOption[]> = {};
-    for (const [group, fields] of Object.entries(grouped)) {
+    for (const [group, fields] of Object.entries(optionsByGroup)) {
       const matching = fields.filter(
         f => f.label.toLowerCase().includes(term) || f.value.toLowerCase().includes(term) || group.toLowerCase().includes(term) || Boolean(f.sources?.some(source => source.name.toLowerCase().includes(term)))
       );
       if (matching.length > 0) result[group] = matching;
     }
     return result;
-  }, [grouped, search]);
+  }, [grouped, optionsByGroup, search]);
 
   // Determine which groups to show in the field list
   const visibleGroups = search.trim()
@@ -105,7 +108,7 @@ export function FieldSelect({ value, onValueChange, className }: FieldSelectProp
         <div className="flex">
           {/* Left: Category tabs */}
           {!search.trim() && (
-            <ScrollArea className="w-[130px] sm:w-[180px] shrink-0 border-r">
+            <div className="max-h-[320px] w-[130px] shrink-0 overflow-y-auto border-r sm:w-[180px]">
               <div className="py-1">
                 <button
                   onClick={() => setActiveGroup(null)}
@@ -137,11 +140,11 @@ export function FieldSelect({ value, onValueChange, className }: FieldSelectProp
                   );
                 })}
               </div>
-            </ScrollArea>
+            </div>
           )}
 
           {/* Right: Fields list */}
-          <ScrollArea className="flex-1 max-h-[320px]">
+          <div className="max-h-[320px] min-w-0 flex-1 overflow-y-auto">
             <div className="py-1">
               {visibleGroups.map(group => {
                 const fields = filteredGrouped[group] || [];
@@ -184,11 +187,6 @@ export function FieldSelect({ value, onValueChange, className }: FieldSelectProp
                           <span className="truncate">{field.label}</span>
                           <EventSourceBadges sources={field.sources} limit={1} />
                           <span className="ml-auto flex items-center gap-1">
-                            {field.supportsSubFilters && (
-                              <Badge variant="outline" className="text-[9px] px-1 py-0 h-3.5 font-normal">
-                                filters
-                              </Badge>
-                            )}
                             {field.status === 'coming_soon' && (
                               <Badge variant="outline" className="text-[9px] px-1 py-0 h-3.5">
                                 Soon
@@ -213,7 +211,7 @@ export function FieldSelect({ value, onValueChange, className }: FieldSelectProp
                 </div>
               )}
             </div>
-          </ScrollArea>
+          </div>
         </div>
       </PopoverContent>
     </Popover>

@@ -12,7 +12,7 @@ interface CollectionSelectProps {
 
 export function CollectionSelect({ value, onValueChange, disabled, className }: CollectionSelectProps) {
   const parseResponse = useCallback((data: any): EntityOption[] => {
-    const collections = data?.collections ?? data?.smart_collections ?? data?.custom_collections ?? [];
+    const collections = data?.items ?? data?.collections ?? data?.smart_collections ?? data?.custom_collections ?? [];
     return collections.map((c: any) => ({
       value: String(c.id ?? c.handle),
       label: c.title ?? c.name ?? 'Untitled Collection',

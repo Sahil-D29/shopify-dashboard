@@ -374,6 +374,7 @@ model Campaign {
   status          CampaignStatus @default(DRAFT)
   segmentId       String?
   segmentIds      String[]       @default([])
+  audience        Json? // CampaignAudience: who gets it and who is left out; null = everyone in all segmentIds
   messageTemplate Json // Message content
   scheduleType    ScheduleType
   scheduledAt     DateTime?

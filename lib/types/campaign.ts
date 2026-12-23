@@ -51,6 +51,8 @@ export interface Campaign {
   
   // Audience
   segmentIds: string[];
+  /** Not set on campaigns made before audiences could be combined. */
+  audience?: import('@/lib/campaigns/audience-definition').CampaignAudience;
   estimatedReach: number;
   
   // Content

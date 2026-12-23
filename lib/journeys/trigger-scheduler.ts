@@ -11,7 +11,7 @@ import { journeyShopifyClient } from '@/lib/journey-engine/store-client';
  */
 import { prisma } from '@/lib/prisma';
 import { ShopifyClient } from '@/lib/shopify/client';
-import { calculateSegmentStats } from '@/lib/utils/segment-stats';
+import { calculateSegmentStats, handPickedIds, hasUnsupportedRules } from '@/lib/utils/segment-stats';
 import { startJourneyExecution } from '@/lib/journey-engine/executor';
 import { canEnterJourney } from '@/lib/journey-engine/trigger-matcher';
 import type { JourneyDefinition, JourneyNode } from '@/lib/types/journey';
@@ -52,10 +52,13 @@ async function enrollSegmentMembers(
     const segment = await prisma.segment.findFirst({ where: { id: segmentId, storeId } });
     if (!segment) return 0;
     const conditionGroups = (segment.filters as { conditionGroups?: unknown } | null)?.conditionGroups ?? [];
+    // An old event rule is not evaluated any more: without this it would enrol the whole store.
+    if (hasUnsupportedRules(conditionGroups as never)) return 0;
     const stats = await calculateSegmentStats({
       client,
       storeId,
       segmentId,
+      customerIds: handPickedIds(segment.filters),
       conditionGroups: conditionGroups as never,
       forceRefresh: false,
     });

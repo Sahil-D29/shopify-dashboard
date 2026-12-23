@@ -7,6 +7,7 @@ export type SubFilterCategory =
   | 'journey'
   | 'flow'
   | 'product_event'
+  | 'cart'
   | 'collection_event'
   | 'search_event'
   | 'universal';
@@ -27,6 +28,16 @@ export interface SubFilterProperty {
   /** Static options (for fields with predefined values) */
   staticOptions?: { value: string; label: string }[];
 }
+
+const COLLECTION: Omit<SubFilterProperty, 'parentCategory'> = {
+  name: 'collection_id',
+  label: 'Collection',
+  type: 'text',
+  apiEndpoint: '/api/shopify/collections',
+  valueField: 'id',
+  labelField: 'title',
+  searchable: true,
+};
 
 /** Sub-filter properties available for each parent category */
 export const SUB_FILTER_PROPERTIES: SubFilterProperty[] = [
@@ -78,11 +89,51 @@ export const SUB_FILTER_PROPERTIES: SubFilterProperty[] = [
     label: 'Discount Code',
     type: 'text',
     parentCategory: 'order',
-    apiEndpoint: '/api/shopify/discount-codes',
-    valueField: 'code',
-    labelField: 'code',
+  },
+  {
+    name: 'payment_type',
+    label: 'Payment (COD or prepaid)',
+    type: 'text',
+    parentCategory: 'order',
+    staticOptions: [
+      { value: 'cod', label: 'Cash on delivery' },
+      { value: 'prepaid', label: 'Prepaid' },
+    ],
+  },
+  { name: 'payment_method', label: 'Payment Method', type: 'text', parentCategory: 'order' },
+  { name: 'shipping_method', label: 'Shipping Method', type: 'text', parentCategory: 'order' },
+  { name: 'item_count', label: 'Items in Order', type: 'number', parentCategory: 'order' },
+  { ...COLLECTION, parentCategory: 'order' },
+  {
+    name: 'financial_status',
+    label: 'Payment Status',
+    type: 'text',
+    parentCategory: 'order',
+    staticOptions: [
+      { value: 'paid', label: 'Paid' },
+      { value: 'pending', label: 'Pending' },
+      { value: 'partially_paid', label: 'Partially paid' },
+      { value: 'refunded', label: 'Refunded' },
+      { value: 'partially_refunded', label: 'Partially refunded' },
+      { value: 'voided', label: 'Voided' },
+    ],
+  },
+
+  // Abandoned checkout sub-filters
+  { name: 'cart_value', label: 'Cart Value', type: 'number', parentCategory: 'cart' },
+  {
+    name: 'product_title',
+    label: 'Product in Cart',
+    type: 'text',
+    parentCategory: 'cart',
+    apiEndpoint: '/api/shopify/products',
+    valueField: 'title',
+    labelField: 'title',
     searchable: true,
   },
+  { ...COLLECTION, parentCategory: 'cart' },
+  { name: 'product_price', label: 'Product Price', type: 'number', parentCategory: 'cart' },
+  { name: 'item_count', label: 'Items in Cart', type: 'number', parentCategory: 'cart' },
   {
     name: 'quantity',
     label: 'Quantity',
@@ -178,18 +229,12 @@ export const SUB_FILTER_PROPERTIES: SubFilterProperty[] = [
     staticOptions: [
       { value: 'ACTIVE', label: 'Active' },
       { value: 'COMPLETED', label: 'Completed' },
-      { value: 'DROPPED_OFF', label: 'Dropped Off' },
-      { value: 'PAUSED', label: 'Paused' },
+      { value: 'FAILED', label: 'Failed' },
+      { value: 'SUPPRESSED', label: 'Not messaged' },
     ],
   },
 
   // Flow sub-filters
-  {
-    name: 'screen_id',
-    label: 'Screen ID',
-    type: 'text',
-    parentCategory: 'flow',
-  },
   {
     name: 'response_value',
     label: 'Response Value',
@@ -251,6 +296,8 @@ export const SUB_FILTER_PROPERTIES: SubFilterProperty[] = [
     parentCategory: 'product_event',
   },
 
+  { ...COLLECTION, parentCategory: 'product_event' },
+
   // Collection-event sub-filters (Collection Viewed)
   {
     name: 'collection_title',
@@ -299,11 +346,16 @@ export const FIELD_TO_SUBFILTER_CATEGORY: Record<string, SubFilterCategory> = {
   ordered_product_vendor: 'order',
   ordered_product_type: 'order',
   order_discount_code: 'order',
+  order_shipping_method: 'order',
+  order_payment_method: 'order',
   // Campaign fields
   campaign_received_specific: 'campaign',
   campaign_opened_specific: 'campaign',
   campaign_clicked_specific: 'campaign',
   campaign_converted_specific: 'campaign',
+  campaign_delivered_specific: 'campaign',
+  campaign_replied_specific: 'campaign',
+  campaign_failed_specific: 'campaign',
   // Journey fields
   journey_completed_specific: 'journey',
   journey_active_in: 'journey',
@@ -319,9 +371,10 @@ export const FIELD_TO_SUBFILTER_CATEGORY: Record<string, SubFilterCategory> = {
   added_product_to_cart: 'product_event',
   event_product_removed_from_cart: 'product_event',
   // Shopify cart & checkout events (abandoned items → product props)
-  event_cart_abandoned: 'product_event',
-  event_checkout_started: 'product_event',
-  event_checkout_abandoned: 'product_event',
+  event_cart_abandoned: 'cart',
+  event_checkout_started: 'cart',
+  event_checkout_abandoned: 'cart',
+  event_abandoned_not_ordered: 'cart',
   // Shopify order + fulfillment events (line-item backed — same shape as order sub-filters)
   event_order_created: 'order',
   event_order_paid: 'order',
@@ -356,6 +409,7 @@ export function getSubFilterOperators(type: SubFilterPropertyType): { value: str
         { value: 'equals', label: 'equals' },
         { value: 'not_equals', label: 'not equals' },
         { value: 'contains', label: 'contains' },
+        { value: 'not_contains', label: 'does not contain' },
         { value: 'starts_with', label: 'starts with' },
         { value: 'is_empty', label: 'is empty' },
         { value: 'is_not_empty', label: 'is not empty' },

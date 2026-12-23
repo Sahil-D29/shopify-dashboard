@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { prisma } from '@/lib/prisma';
 import { calculateSegmentStats } from '@/lib/utils/segment-stats';
-import { resolveSegmentCustomers } from '../resolve-customers';
+import { audienceOf } from '@/lib/campaigns/audience-definition';
+import { resolveCampaignAudience } from '@/lib/campaigns/resolve-audience';
 import { loadOptedOutPhones, splitAudience } from '@/lib/campaigns/audience';
 
 const client = { fetchAll: async () => [] } as any;
@@ -16,7 +17,7 @@ Object.assign(prisma as any, {
   contact: { findMany: async () => contacts },
   segment: { findMany: async () => [{ id: 'seg', filters }] },
 });
-const resolve = () => resolveSegmentCustomers({ client, storeId: 's1', segmentIds: ['seg'], forceRefresh: true });
+const resolve = async () => (await resolveCampaignAudience({ client, storeId: 's1', audience: audienceOf({ segmentIds: ['seg'] }), fresh: true })).people;
 
 test('a hand-picked segment reaches only the chosen people, by contact or Shopify id', async () => {
   filters = { type: 'custom', customerIds: ['a', '77'], conditionGroups: [] };

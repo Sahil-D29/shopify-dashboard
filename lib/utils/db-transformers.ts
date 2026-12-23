@@ -48,6 +48,7 @@ export function transformCampaign(dbCampaign: DbCampaign): Campaign {
     segmentIds: dbCampaign.segmentIds.length > 0
       ? dbCampaign.segmentIds
       : dbCampaign.segmentId ? [dbCampaign.segmentId] : [],
+    audience: (dbCampaign.audience as unknown as Campaign['audience']) ?? undefined,
     estimatedReach: dbCampaign.estimatedReach || 0,
 
     // Content

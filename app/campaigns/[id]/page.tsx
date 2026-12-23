@@ -8,6 +8,10 @@ import { Button } from '@/components/ui/button';
 import { useToast } from '@/lib/hooks/useToast';
 import type { Campaign } from '@/lib/types/campaign';
 import type { WhatsAppTemplate } from '@/lib/types/whatsapp-config';
+import { AudienceSentence } from '@/components/campaigns/audience/AudienceSentence';
+import { SegmentFieldsProvider } from '@/components/segments/segment-fields-context';
+import { SegmentOptionsProvider } from '@/components/segments/segment-options-context';
+import { audienceOf } from '@/lib/campaigns/audience-definition';
 import { CampaignMessagePreview } from '@/components/campaigns/CampaignMessagePreview';
 import {
   ArrowLeft,
@@ -60,6 +64,7 @@ export default function CampaignDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [preparingRest, setPreparingRest] = useState(false);
   const [messageStats, setMessageStats] = useState<MessageStats | null>(null);
   const [lastUpdated, setLastUpdated] = useState<number>(Date.now());
   const [showFailedModal, setShowFailedModal] = useState(false);
@@ -330,6 +335,23 @@ export default function CampaignDetailPage() {
     }, 100); // Small delay to show "Generating..." text
   };
 
+  const limit = campaign.audience?.limit;
+  // With fewer people than the limit, everyone was already tried.
+  const canSendRest = Boolean(limit) && ['COMPLETED', 'FAILED'].includes(campaign.status) && campaign.estimatedReach >= limit!;
+  const sendRest = async () => {
+    setPreparingRest(true);
+    try {
+      const response = await fetch(`/api/campaigns/${campaign.id}/duplicate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rest: true }) });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error);
+      toast.success('Draft ready. Nothing is sent until you launch it.');
+      router.push(`/campaigns/${data.campaign.id}/edit`);
+    } catch (error) {
+      toast.error(getErrorMessage(error, '') || 'The draft could not be created.');
+      setPreparingRest(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -416,6 +438,12 @@ export default function CampaignDetailPage() {
               >
                 <PauseCircle className="w-4 h-4 mr-2" />
                 Pause
+              </Button>
+            )}
+            {canSendRest && (
+              <Button size="sm" onClick={sendRest} disabled={preparingRest}>
+                <Users className="w-4 h-4 mr-2" />
+                {preparingRest ? 'Preparing…' : 'Send to the rest'}
               </Button>
             )}
             <Button
@@ -565,24 +593,13 @@ export default function CampaignDetailPage() {
 
       {/* Audience Details */}
       <div className="bg-white rounded-xl p-6 border border-gray-200">
-        <h3 className="text-lg font-bold text-gray-900 mb-4">Audience Segments</h3>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {campaign.segmentIds.length > 0 ? (
-            campaign.segmentIds.map((segmentId, idx) => (
-              <div key={idx} className="bg-gray-50 rounded-lg p-4">
-                <div className="font-semibold text-gray-900 mb-2">
-                  {segmentNames[segmentId] || `Segment ${idx + 1}`}
-                </div>
-                <div className="text-sm text-gray-600">
-                  <div className="text-xs text-gray-400 truncate">ID: {segmentId}</div>
-                  <div className="mt-1">• Part of campaign audience</div>
-                </div>
-              </div>
-            ))
-          ) : (
-            <div className="text-gray-500">No segments selected</div>
-          )}
-        </div>
+        <h3 className="text-lg font-bold text-gray-900 mb-2">Audience</h3>
+        <p className="break-words text-sm text-gray-700">
+          <SegmentFieldsProvider><SegmentOptionsProvider>
+            <AudienceSentence audience={audienceOf(campaign)} segmentNames={segmentNames} />
+          </SegmentOptionsProvider></SegmentFieldsProvider>
+        </p>
+        {canSendRest && <p className="mt-3 text-sm text-gray-500">This went to a limited number of people. Use “Send to the rest” to prepare a campaign for everyone it hasn’t tried.</p>}
       </div>
 
       {/* Campaign Timeline */}

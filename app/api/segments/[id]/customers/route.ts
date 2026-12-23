@@ -113,6 +113,7 @@ export async function GET(
       storeId: segment.storeId,
       forceRefresh: false,
     });
+    if (stats.error) return NextResponse.json({ error: stats.error }, { status: 502 });
     const matchedShopifyCustomers = (stats.customers ?? []) as ShopifyCustomer[];
 
     const uniqueCustomers = new Map<string, Customer>();

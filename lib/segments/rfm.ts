@@ -11,7 +11,9 @@ export interface RFMScores {
  * Requires at least 5 customers for meaningful quintiles; fewer returns mid-range scores.
  */
 export function calculateRFMScores(
-  customers: ShopifyCustomer[]
+  customers: ShopifyCustomer[],
+  /** When each customer last ordered. "Last updated" is not an order date. */
+  lastOrderAt?: Map<string | number, number>,
 ): Map<string | number, RFMScores> {
   const result = new Map<string | number, RFMScores>();
 
@@ -21,9 +23,8 @@ export function calculateRFMScores(
 
   // Build raw values per customer
   const data = customers.map(c => {
-    const daysSinceLastOrder = c.updated_at
-      ? Math.max(Math.floor((now - new Date(c.updated_at).getTime()) / 86400000), 0)
-      : 999;
+    const at = lastOrderAt?.get(c.id);
+    const daysSinceLastOrder = at && Number.isFinite(at) ? Math.max(Math.floor((now - at) / 86400000), 0) : 99999;
     const frequency = Number(c.orders_count || 0);
     const monetary = Number(c.total_spent || 0);
     return { id: c.id, daysSinceLastOrder, frequency, monetary };

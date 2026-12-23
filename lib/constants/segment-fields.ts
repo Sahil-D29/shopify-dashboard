@@ -1,6 +1,7 @@
 import type { EventSource } from '@/lib/types/event-source';
+import { isEventField } from '@/lib/segments/evaluator';
 
-export type SegmentFieldType = 'text' | 'number' | 'date' | 'tags' | 'boolean';
+export type SegmentFieldType = 'text' | 'number' | 'date' | 'tags' | 'boolean' | 'list';
 
 export type EntityType = 'product' | 'campaign' | 'template' | 'segment' | 'journey' | 'collection' | 'country' | 'state' | 'flow' | 'agent' | 'custom_field';
 
@@ -17,17 +18,40 @@ export interface SegmentFieldOption {
   supportsTimeWindow?: boolean;
   supportsFrequency?: boolean;
   sources?: EventSource[];
+  /** The store's own values to pick from (see /api/segments/options). */
+  options?: OptionKind;
+  /** The picker also accepts a value that is not in the list. */
+  allowNew?: boolean;
 }
 
-export const SEGMENT_FIELD_OPTIONS: SegmentFieldOption[] = [
+export type OptionKind = 'tags' | 'sources' | 'cities' | 'states' | 'countries' | 'segments' | 'journeys' | 'campaigns' | 'templates' | 'flows' | 'optIn' | 'buyer';
+
+/** Lists that never change, so they need no lookup. */
+export const FIXED_OPTIONS: Partial<Record<OptionKind, Array<{ value: string; label: string }>>> = {
+  optIn: [
+    { value: 'OPTED_IN', label: 'Opted in' },
+    { value: 'PENDING', label: 'Pending' },
+    { value: 'NOT_SET', label: 'Not set' },
+    { value: 'OPTED_OUT', label: 'Opted out' },
+  ],
+  buyer: [
+    { value: 'never', label: 'Never bought' },
+    { value: 'first_time', label: 'First-time buyer (1 order)' },
+    { value: 'repeat', label: 'Repeat buyer (2 or more)' },
+  ],
+};
+
+const FIELDS: SegmentFieldOption[] = [
   // ─── Customer Attributes ───
   { value: 'customer_name', label: 'Customer Name', type: 'text', group: 'Customer Attributes' },
   { value: 'customer_email', label: 'Email', type: 'text', group: 'Customer Attributes' },
   { value: 'customer_phone', label: 'Phone', type: 'text', group: 'Customer Attributes' },
-  { value: 'customer_tags', label: 'Tags', type: 'tags', group: 'Customer Attributes' },
-  { value: 'location_country', label: 'Country', type: 'text', group: 'Customer Attributes', entityType: 'country' },
-  { value: 'location_city', label: 'City', type: 'text', group: 'Customer Attributes' },
-  { value: 'location_state', label: 'State', type: 'text', group: 'Customer Attributes', entityType: 'state' },
+  { value: 'customer_tags', label: 'Tags', type: 'tags', group: 'Customer Attributes', options: 'tags', allowNew: true },
+  { value: 'wa_contact_source', label: 'Source', type: 'list', group: 'Customer Attributes', options: 'sources' },
+  { value: 'in_segment', label: 'Belongs to Segment', type: 'list', group: 'Customer Attributes', options: 'segments' },
+  { value: 'location_country', label: 'Country', type: 'list', group: 'Customer Attributes', options: 'countries', allowNew: true },
+  { value: 'location_city', label: 'City', type: 'list', group: 'Customer Attributes', options: 'cities', allowNew: true },
+  { value: 'location_state', label: 'State', type: 'list', group: 'Customer Attributes', options: 'states', allowNew: true },
   { value: 'location_postal_code', label: 'Postal Code', type: 'text', group: 'Customer Attributes' },
   { value: 'customer_since', label: 'Customer Since', type: 'date', group: 'Customer Attributes', supportsTimeWindow: true },
   { value: 'marketing_opt_in', label: 'Marketing Opt-in', type: 'boolean', group: 'Customer Attributes' },
@@ -37,12 +61,13 @@ export const SEGMENT_FIELD_OPTIONS: SegmentFieldOption[] = [
   // ─── Order History ───
   { value: 'total_orders', label: 'Total Orders', type: 'number', group: 'Order History', supportsTimeWindow: true },
   { value: 'total_spent', label: 'Total Spent', type: 'number', group: 'Order History', supportsTimeWindow: true },
-  { value: 'average_order_value', label: 'Average Order Value', type: 'number', group: 'Order History' },
+  { value: 'average_order_value', label: 'Average Order Value', type: 'number', group: 'Order History', supportsTimeWindow: true },
   { value: 'first_order_date', label: 'First Order Date', type: 'date', group: 'Order History', supportsTimeWindow: true },
   { value: 'last_order_date', label: 'Last Order Date', type: 'date', group: 'Order History', supportsTimeWindow: true },
   { value: 'days_since_last_order', label: 'Days Since Last Order', type: 'number', group: 'Order History' },
-  { value: 'orders_in_last_x_days', label: 'Orders in Last X Days', type: 'number', group: 'Order History' },
-  { value: 'total_items_purchased', label: 'Total Items Purchased', type: 'number', group: 'Order History' },
+  { value: 'orders_in_last_x_days', label: 'Orders in Last X Days', type: 'number', group: 'Order History', supportsTimeWindow: true },
+  { value: 'buyer_type', label: 'First-time or Repeat Buyer', type: 'list', group: 'Order History', options: 'buyer' },
+  { value: 'total_items_purchased', label: 'Total Items Purchased', type: 'number', group: 'Order History', supportsTimeWindow: true },
   { value: 'never_ordered', label: 'Never Ordered', type: 'boolean', group: 'Order History' },
   { value: 'ordered_specific_product', label: 'Ordered Specific Product', type: 'text', group: 'Order History', entityType: 'product', supportsSubFilters: true, supportsTimeWindow: true, supportsFrequency: true },
   { value: 'ordered_from_collection', label: 'Ordered from Collection', type: 'text', group: 'Order History', entityType: 'collection', supportsSubFilters: true, supportsTimeWindow: true, supportsFrequency: true },
@@ -69,26 +94,30 @@ export const SEGMENT_FIELD_OPTIONS: SegmentFieldOption[] = [
   { value: 'wa_last_inbound_message', label: 'Last Inbound Message', type: 'date', group: 'WhatsApp Channel', supportsTimeWindow: true },
   { value: 'wa_last_outbound_message', label: 'Last Outbound Message', type: 'date', group: 'WhatsApp Channel', supportsTimeWindow: true },
   { value: 'wa_total_conversations', label: 'Total Conversations', type: 'number', group: 'WhatsApp Channel' },
-  { value: 'wa_opted_in', label: 'WhatsApp Opt-in', type: 'boolean', group: 'WhatsApp Channel' },
+  { value: 'wa_opted_in', label: 'Is Opted in to WhatsApp', type: 'boolean', group: 'WhatsApp Channel' },
+  { value: 'wa_opt_in_status', label: 'WhatsApp Opt-in Status', type: 'list', group: 'WhatsApp Channel', options: 'optIn' },
+  { value: 'wa_message_received', label: 'Sent us a WhatsApp Message', type: 'boolean', group: 'WhatsApp Channel' },
   { value: 'wa_opt_in_date', label: 'Opt-in Date', type: 'date', group: 'WhatsApp Channel', supportsTimeWindow: true },
-  { value: 'wa_contact_source', label: 'Contact Source', type: 'text', group: 'WhatsApp Channel' },
 
   // ─── Campaign Performance ───
-  { value: 'campaign_received_specific', label: 'Received Specific Campaign', type: 'text', group: 'Campaign Performance', entityType: 'campaign', supportsSubFilters: true, supportsTimeWindow: true, supportsFrequency: true },
-  { value: 'campaign_opened_specific', label: 'Opened Specific Campaign', type: 'text', group: 'Campaign Performance', entityType: 'campaign', supportsSubFilters: true, supportsTimeWindow: true },
-  { value: 'campaign_clicked_specific', label: 'Clicked in Campaign', type: 'text', group: 'Campaign Performance', entityType: 'campaign', supportsTimeWindow: true },
-  { value: 'campaign_converted_specific', label: 'Converted from Campaign', type: 'text', group: 'Campaign Performance', entityType: 'campaign', supportsTimeWindow: true },
+  { value: 'campaign_received_specific', label: 'Received a Campaign', type: 'boolean', group: 'Campaign Performance', options: 'campaigns' },
+  { value: 'campaign_delivered_specific', label: 'Campaign Was Delivered', type: 'boolean', group: 'Campaign Performance', options: 'campaigns' },
+  { value: 'campaign_opened_specific', label: 'Read a Campaign', type: 'boolean', group: 'Campaign Performance', options: 'campaigns' },
+  { value: 'campaign_replied_specific', label: 'Replied to a Campaign', type: 'boolean', group: 'Campaign Performance', options: 'campaigns' },
+  { value: 'campaign_failed_specific', label: 'Campaign Failed to Send', type: 'boolean', group: 'Campaign Performance', options: 'campaigns' },
+  { value: 'campaign_clicked_specific', label: 'Tapped a Quick Reply in a Campaign', type: 'boolean', group: 'Campaign Performance', options: 'campaigns' },
+  { value: 'campaign_converted_specific', label: 'Ordered from a Campaign', type: 'boolean', group: 'Campaign Performance', options: 'campaigns' },
   { value: 'campaign_total_received', label: 'Total Campaigns Received', type: 'number', group: 'Campaign Performance', supportsTimeWindow: true },
-  { value: 'campaign_never_received', label: 'Never Received Campaign', type: 'boolean', group: 'Campaign Performance' },
+  { value: 'campaign_never_received', label: 'Never Received Any Campaign', type: 'boolean', group: 'Campaign Performance' },
   { value: 'campaign_last_received_date', label: 'Last Campaign Received', type: 'date', group: 'Campaign Performance', supportsTimeWindow: true },
   { value: 'campaign_delivery_rate', label: 'Delivery Rate (%)', type: 'number', group: 'Campaign Performance' },
   { value: 'campaign_read_rate', label: 'Read Rate (%)', type: 'number', group: 'Campaign Performance' },
   { value: 'campaign_last_converted_at', label: 'Last Conversion Date', type: 'date', group: 'Campaign Performance', supportsTimeWindow: true },
 
   // ─── Journey Status ───
-  { value: 'journey_completed_specific', label: 'Completed Specific Journey', type: 'text', group: 'Journey Status', entityType: 'journey', supportsSubFilters: true, supportsTimeWindow: true },
-  { value: 'journey_active_in', label: 'Currently in Journey', type: 'text', group: 'Journey Status', entityType: 'journey' },
-  { value: 'journey_dropped_off', label: 'Dropped Off Journey', type: 'text', group: 'Journey Status', entityType: 'journey', supportsTimeWindow: true },
+  { value: 'journey_completed_specific', label: 'Completed a Journey', type: 'boolean', group: 'Journey Status', options: 'journeys' },
+  { value: 'journey_active_in', label: 'Is in a Journey Now', type: 'boolean', group: 'Journey Status', options: 'journeys' },
+  { value: 'journey_dropped_off', label: 'Dropped Off a Journey', type: 'boolean', group: 'Journey Status', options: 'journeys' },
   { value: 'journey_enrollment_count', label: 'Total Enrollments', type: 'number', group: 'Journey Status' },
   { value: 'journey_completion_rate', label: 'Completion Rate (%)', type: 'number', group: 'Journey Status' },
   { value: 'journey_enrolled_date', label: 'Enrollment Date', type: 'date', group: 'Journey Status', entityType: 'journey', supportsTimeWindow: true },
@@ -96,10 +125,10 @@ export const SEGMENT_FIELD_OPTIONS: SegmentFieldOption[] = [
   { value: 'journey_current_node', label: 'Current Node', type: 'text', group: 'Journey Status' },
 
   // ─── Flow Interactions ───
-  { value: 'flow_completed_specific', label: 'Completed Specific Flow', type: 'text', group: 'Flow Interactions', entityType: 'flow', supportsSubFilters: true, supportsTimeWindow: true },
-  { value: 'flow_started_specific', label: 'Started Specific Flow', type: 'text', group: 'Flow Interactions', entityType: 'flow', supportsTimeWindow: true },
-  { value: 'flow_dropout', label: 'Dropped Off Flow', type: 'text', group: 'Flow Interactions', entityType: 'flow', supportsTimeWindow: true },
-  { value: 'flow_response_value', label: 'Flow Response Contains', type: 'text', group: 'Flow Interactions', entityType: 'flow' },
+  { value: 'flow_completed_specific', label: 'Completed a Form (Flow)', type: 'boolean', group: 'Flow Interactions', options: 'flows' },
+  { value: 'flow_started_specific', label: 'Started a Form (Flow)', type: 'boolean', group: 'Flow Interactions', options: 'flows' },
+  { value: 'flow_dropout', label: 'Dropped Off a Form (Flow)', type: 'boolean', group: 'Flow Interactions', options: 'flows' },
+  { value: 'flow_response_value', label: 'Form Answer Contains', type: 'text', group: 'Flow Interactions' },
   { value: 'flow_total_completed', label: 'Total Flows Completed', type: 'number', group: 'Flow Interactions' },
   { value: 'flow_last_interaction', label: 'Last Flow Interaction', type: 'date', group: 'Flow Interactions', supportsTimeWindow: true },
 
@@ -117,7 +146,7 @@ export const SEGMENT_FIELD_OPTIONS: SegmentFieldOption[] = [
   { value: 'contact_custom_field', label: 'Custom Field Value', type: 'text', group: 'Contact Enrichment', entityType: 'custom_field' },
   { value: 'contact_has_email', label: 'Has Email', type: 'boolean', group: 'Contact Enrichment' },
   { value: 'contact_has_shopify_link', label: 'Linked to Shopify', type: 'boolean', group: 'Contact Enrichment' },
-  { value: 'contact_tags', label: 'Contact Tags', type: 'tags', group: 'Contact Enrichment' },
+  { value: 'contact_tags', label: 'Contact Tags', type: 'tags', group: 'Contact Enrichment', options: 'tags', allowNew: true },
   { value: 'contact_has_phone', label: 'Has Phone Number', type: 'boolean', group: 'Contact Enrichment' },
 
   // ─── Engagement ───
@@ -127,16 +156,15 @@ export const SEGMENT_FIELD_OPTIONS: SegmentFieldOption[] = [
   { value: 'last_message_sent', label: 'Last Message Sent', type: 'date', group: 'Engagement', supportsTimeWindow: true },
   { value: 'campaign_opens', label: 'Campaign Opens', type: 'number', group: 'Engagement', supportsTimeWindow: true },
   { value: 'campaign_clicks', label: 'Campaign Clicks', type: 'number', group: 'Engagement', supportsTimeWindow: true },
-  { value: 'engaged_campaign_id', label: 'Engaged with Campaign', type: 'text', group: 'Engagement', entityType: 'campaign' },
-  { value: 'received_template', label: 'Received Template', type: 'text', group: 'Engagement', entityType: 'template' },
+  { value: 'engaged_campaign_id', label: 'Engaged with Campaign', type: 'list', group: 'Engagement', options: 'campaigns' },
+  { value: 'received_template', label: 'Received Template', type: 'list', group: 'Engagement', options: 'templates' },
   { value: 'accepts_marketing', label: 'Accepts Marketing', type: 'boolean', group: 'Engagement' },
 
   // ─── Behavioral ───
   { value: 'cart_abandonment_count', label: 'Cart Abandonment Count', type: 'number', group: 'Behavioral', supportsTimeWindow: true },
   { value: 'last_abandoned_cart_date', label: 'Last Abandoned Cart Date', type: 'date', group: 'Behavioral', supportsTimeWindow: true },
   { value: 'last_seen', label: 'Last Seen', type: 'date', group: 'Behavioral', supportsTimeWindow: true },
-  { value: 'in_journey', label: 'Enrolled in Journey', type: 'text', group: 'Behavioral', entityType: 'journey' },
-  { value: 'in_segment', label: 'Belongs to Segment', type: 'text', group: 'Behavioral', entityType: 'segment' },
+  { value: 'in_journey', label: 'Enrolled in Journey', type: 'list', group: 'Behavioral', options: 'journeys' },
 
   // ─── RFM Analysis ───
   { value: 'rfm_recency_score', label: 'RFM Recency Score', type: 'number', group: 'RFM Analysis' },
@@ -160,7 +188,8 @@ export const SEGMENT_FIELD_OPTIONS: SegmentFieldOption[] = [
   // Cart & Checkout
   { value: 'event_cart_abandoned', label: 'Cart Abandoned', type: 'boolean', group: 'Shopify Events', supportsSubFilters: true, supportsTimeWindow: true },
   { value: 'event_checkout_started', label: 'Checkout Started', type: 'boolean', group: 'Shopify Events', supportsSubFilters: true, supportsTimeWindow: true },
-  { value: 'event_checkout_abandoned', label: 'Checkout Abandoned', type: 'boolean', group: 'Shopify Events', supportsSubFilters: true, supportsTimeWindow: true },
+  { value: 'event_checkout_abandoned', label: 'Checkout Abandoned', type: 'boolean', group: 'Shopify Events' },
+  { value: 'event_abandoned_not_ordered', label: 'Checkout Abandoned and Not Ordered Since', type: 'boolean', group: 'Shopify Events' },
   // Order
   { value: 'event_order_created', label: 'Order Placed', type: 'boolean', group: 'Shopify Events', supportsSubFilters: true, supportsTimeWindow: true, supportsFrequency: true },
   { value: 'event_order_paid', label: 'Order Paid', type: 'boolean', group: 'Shopify Events', supportsSubFilters: true, supportsTimeWindow: true, supportsFrequency: true },
@@ -190,6 +219,17 @@ export const SEGMENT_FIELD_OPTIONS: SegmentFieldOption[] = [
   { value: 'event_subscription_cancelled', label: 'Subscription Cancelled', type: 'boolean', group: 'Shopify Events', status: 'requires_app', supportsTimeWindow: true },
 ];
 
+/** Every event takes a "where", a count and a time. */
+export const SEGMENT_FIELD_OPTIONS: SegmentFieldOption[] = FIELDS.map(field =>
+  isEventField(field.value) ? { ...field, supportsSubFilters: true, supportsTimeWindow: true, supportsFrequency: true } : field,
+);
+
+/** Shown first in the condition list. */
+export const MOST_USED_FIELDS = [
+  'customer_tags', 'wa_contact_source', 'event_order_created', 'event_checkout_abandoned', 'event_abandoned_not_ordered',
+  'total_spent', 'wa_opt_in_status', 'campaign_opened_specific', 'location_city', 'in_segment',
+];
+
 export const SEGMENT_OPERATORS: Record<SegmentFieldType, { value: string; label: string }[]> = {
   text: [
     { value: 'contains', label: 'contains' },
@@ -211,16 +251,20 @@ export const SEGMENT_OPERATORS: Record<SegmentFieldType, { value: string; label:
     { value: 'between', label: 'between' },
   ],
   date: [
-    { value: 'in_last_days', label: 'in last X days' },
-    { value: 'in_last_weeks', label: 'in last X weeks' },
-    { value: 'in_last_months', label: 'in last X months' },
-    { value: 'after_date', label: 'after date' },
-    { value: 'before_date', label: 'before date' },
-    { value: 'equals', label: 'on date' },
+    { value: 'in_range', label: 'is' },
+    { value: 'not_in_range', label: 'is not' },
   ],
   tags: [
-    { value: 'contains', label: 'contains' },
-    { value: 'not_contains', label: 'does not contain' },
+    { value: 'has_any', label: 'has any of' },
+    { value: 'has_all', label: 'has all of' },
+    { value: 'has_none', label: 'has none of' },
+    { value: 'is_empty', label: 'has no tags' },
+  ],
+  list: [
+    { value: 'has_any', label: 'is any of' },
+    { value: 'has_none', label: 'is none of' },
+    { value: 'is_empty', label: 'is empty' },
+    { value: 'is_not_empty', label: 'is not empty' },
   ],
   boolean: [
     { value: 'is_true', label: 'is true' },
@@ -230,6 +274,7 @@ export const SEGMENT_OPERATORS: Record<SegmentFieldType, { value: string; label:
 
 /** Category display order and icons (Lucide icon names) */
 export const SEGMENT_FIELD_GROUPS: { name: string; icon: string }[] = [
+  { name: 'Most used', icon: 'Star' },
   { name: 'Customer Attributes', icon: 'User' },
   { name: 'Order History', icon: 'ShoppingCart' },
   { name: 'Advanced Orders', icon: 'Package' },
@@ -272,7 +317,7 @@ export function getCustomEventSegmentFields(
     label: event.displayName,
     type: 'boolean' as SegmentFieldType,
     group: 'Custom Events',
-    supportsSubFilters: (event.properties?.length ?? 0) > 0,
+    supportsSubFilters: true,
     supportsTimeWindow: true,
     supportsFrequency: true,
     sources: event.sources,

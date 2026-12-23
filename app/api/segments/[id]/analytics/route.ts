@@ -70,6 +70,8 @@ export async function GET(
       storeId,
       forceRefresh: false,
     });
+    // Never show or save 0 for a segment that could not be worked out.
+    if (stats.error) return NextResponse.json({ error: stats.error }, { status: 502 });
     const matchingCustomers = (stats.customers || []) as ShopifyCustomer[];
 
     // Calculate analytics

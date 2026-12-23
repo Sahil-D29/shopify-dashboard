@@ -1,121 +1,76 @@
-import type { SegmentGroup, SegmentCondition, TimeWindow } from '@/lib/types/segment';
+import type { SegmentGroup, SegmentCondition } from '@/lib/types/segment';
 import type { ShopifyCustomer } from '@/lib/types/shopify-customer';
 import type { ShopifyOrder } from '@/lib/types/shopify-order';
+import { dateConditionWindow, inTimeRange, isTimeWindowSet, resolveTimeRange, type TimeRange } from './time-range';
 
-export interface CampaignLogEnrichment {
-  totalReceived: number;
-  totalOpened: number;
-  totalClicked: number;
-  lastMessageSentAt: number | null;
-  lastCampaignId: string | null;
-  lastTemplateId: string | null;
-  // Extended campaign log details for sub-filters and per-campaign filtering
-  logs?: Array<{
-    campaignId: string;
-    campaignName?: string;
-    templateName?: string;
-    campaignType?: string;
-    status: string;
-    createdAt: number;
-    readAt: number | null;
-    clickedAt: number | null;
-    convertedAt: number | null;
-    convertedAmount: number | null;
-  }>;
-}
+/**
+ * Decides whether one person matches a segment's conditions.
+ *
+ * Three kinds of condition:
+ *  - events ("did / did not", with where, count and when): EVENT_FIELDS and custom_event:*
+ *  - lists (tags, sources, places, segments): listValues
+ *  - single values (name, totals, dates): getFieldValue
+ *
+ * "Did not" is always the exact opposite of "did", so it includes people who never did it.
+ */
 
-export interface AbandonedCheckoutEnrichment {
-  count: number;
-  lastAbandonedAt: number | null;
-}
+const DAY = 86_400_000;
 
-export interface RFMEnrichment {
-  recency: number;
-  frequency: number;
-  monetary: number;
-}
-
-export interface StorefrontProductRecord {
-  id: string;
-  title: string;
-  tags: string[];
-  type: string;
-  vendor: string;
-  price: number;
+/** One thing that happened. `items` are its products; a "where" on products must hold for one item. */
+export interface EventRecord {
   timestamp: number;
+  props: Record<string, unknown>;
+  items?: Array<Record<string, unknown>>;
 }
 
-export interface StorefrontCollectionRecord {
-  id: string;
-  title: string;
-  timestamp: number;
+export interface CampaignLogRecord {
+  campaignId: string;
+  templateName: string;
+  campaignType: string;
+  status: string;
+  createdAt: number;
+  deliveredAt: number | null;
+  readAt: number | null;
+  clickedAt: number | null;
+  repliedAt: number | null;
+  convertedAt: number | null;
 }
 
-export interface StorefrontSearchRecord {
-  term: string;
-  timestamp: number;
+export interface JourneyRecord {
+  journeyId: string;
+  status: string;
+  currentNode: string;
+  enrolledAt: number;
+  completedAt: number | null;
 }
 
-export interface StorefrontEventEnrichment {
-  productViewed: boolean;
-  viewedProductIds: string[];
-  productAddedToCart: boolean;
-  addedToCartProductIds: string[];
-  collectionViewed: boolean;
-  // Rich per-event records powering sub-filters (product tags/type/vendor/price, collection)
-  viewedProducts: StorefrontProductRecord[];
-  addedToCartProducts: StorefrontProductRecord[];
-  viewedCollections: StorefrontCollectionRecord[];
-  // Extended browse events
-  activeOnSite: boolean;
-  lastActiveAt: number | null;
-  searched: boolean;
-  searchTerms: string[];
-  searchRecords: StorefrontSearchRecord[];
-  productRemovedFromCart: boolean;
-  removedFromCartProducts: StorefrontProductRecord[];
+export interface FlowRecord {
+  flowId: string;
+  completedAt: number | null;
+  responseData: unknown;
+  createdAt: number;
 }
 
-export interface JourneyEnrichment {
-  enrollments: Array<{
-    journeyId: string;
-    journeyName?: string;
-    status: string;
-    currentNode: string | null;
-    enrolledAt: number;
-    completedAt: number | null;
-  }>;
+export interface ConversationRecord {
+  status: string;
+  assignedTo: string | null;
+  lastMessageAt: number | null;
+  closedAt: number | null;
+  createdAt: number;
+  unreadCount: number;
 }
 
-export interface FlowEnrichment {
-  responses: Array<{
-    flowId: string;
-    flowName?: string;
-    completedAt: number | null;
-    responseData: Record<string, unknown>;
-    createdAt: number;
-  }>;
+export interface MessageRecord {
+  direction: string;
+  status: string;
+  createdAt: number;
 }
 
-export interface ConversationEnrichment {
-  conversations: Array<{
-    id: string;
-    status: string;
-    assignedTo: string | null;
-    lastMessageAt: number | null;
-    closedAt: number | null;
-    unreadCount: number;
-  }>;
-  totalInbound: number;
-  totalOutbound: number;
-  avgResponseTimeMinutes: number | null;
-  lastInboundAt: number | null;
-  lastOutboundAt: number | null;
-  lastMessageStatus: string | null;
-}
+export type StorefrontKind = 'viewed' | 'addedToCart' | 'removedFromCart' | 'collections' | 'searches' | 'active';
 
 export interface ContactEnrichment {
-  source: string;
+  /** Every source of the contact: readable names (Nitro, Shopify…) and the stored source code. */
+  sources: string[];
   optInStatus: string;
   optInAt: number | null;
   customFields: Record<string, unknown>;
@@ -126,1092 +81,679 @@ export interface ContactEnrichment {
   phone: string | null;
 }
 
-export interface CustomEventRecord {
-  properties: Record<string, unknown>;
-  timestamp: number;
-}
-
-/** Per-customer custom events, keyed by eventName (without the `custom:` prefix). */
-export interface CustomEventEnrichment {
-  events: Record<string, CustomEventRecord[]>;
-}
-
 export interface CustomerEnrichment {
+  /** Newest first. */
   orders?: ShopifyOrder[];
-  campaignLogs?: CampaignLogEnrichment;
-  abandonedCheckouts?: AbandonedCheckoutEnrichment;
-  rfm?: RFMEnrichment;
-  storefrontEvents?: StorefrontEventEnrichment;
-  journeys?: JourneyEnrichment;
-  flows?: FlowEnrichment;
-  conversations?: ConversationEnrichment;
+  campaignLogs?: CampaignLogRecord[];
+  carts?: EventRecord[];
+  rfm?: { recency: number; frequency: number; monetary: number };
+  storefront?: Partial<Record<StorefrontKind, EventRecord[]>>;
+  journeys?: JourneyRecord[];
+  flows?: FlowRecord[];
+  conversations?: ConversationRecord[];
+  messages?: MessageRecord[];
   contact?: ContactEnrichment;
-  customEvents?: CustomEventEnrichment;
+  /** Keyed by event name, without the `custom:` prefix. */
+  customEvents?: Record<string, EventRecord[]>;
+  /** Ids of the referenced segments this person belongs to. */
+  segments?: string[];
+  /** Product details an order line does not carry, by product id. */
+  products?: Map<string, { type: string; tags: string[]; vendor: string; title?: string; price?: number }>;
+  /** Product ids by collection id. */
+  collections?: Map<string, Set<string>>;
 }
 
-function getPrimaryAddress(customer: ShopifyCustomer) {
-  if (!customer.addresses || customer.addresses.length === 0) return undefined;
-  const def = customer.addresses.find(a => a.default);
-  return def || customer.addresses[0];
-}
+type Value = unknown;
 
-type ConditionPrimitive = string | number | boolean | null | undefined;
-type ConditionValue = ConditionPrimitive | ConditionPrimitive[];
-
-const isString = (value: unknown): value is string => typeof value === 'string';
-const normalizeString = (value: unknown): string | undefined =>
-  isString(value) ? value.toLowerCase() : undefined;
+const text = (value: unknown): string | undefined => (typeof value === 'string' ? value.trim().toLowerCase() : undefined);
 
 const toNumber = (value: unknown): number | undefined => {
-  if (typeof value === 'number' && Number.isFinite(value)) return value;
-  if (typeof value === 'string') {
-    const parsed = Number(value);
-    if (Number.isFinite(parsed)) return parsed;
-  }
-  return undefined;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
+  if (typeof value !== 'string' || !value.trim()) return undefined;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
 };
 
 const toTimestamp = (value: unknown): number | undefined => {
-  const date = value instanceof Date ? value : value ? new Date(String(value)) : null;
-  const timestamp = date?.getTime();
-  return typeof timestamp === 'number' && Number.isFinite(timestamp) ? timestamp : undefined;
+  if (value === null || value === undefined || value === '') return undefined;
+  const at = typeof value === 'number' ? value : value instanceof Date ? value.getTime() : Date.parse(String(value));
+  return Number.isFinite(at) && at > 0 ? at : undefined;
 };
 
-function timeWindowToMs(tw: TimeWindow): number {
-  switch (tw.unit) {
-    case 'days': return tw.amount * 86400000;
-    case 'weeks': return tw.amount * 7 * 86400000;
-    case 'months': return tw.amount * 30 * 86400000;
+const splitList = (value: unknown): string[] =>
+  (Array.isArray(value) ? value : String(value ?? '').split(',')).map(item => String(item).trim()).filter(Boolean);
+
+export const splitTags = (value: unknown): string[] => splitList(value);
+
+// ─── Comparing ──────────────────────────────────────────────────────────────
+
+/** Each negative operator is evaluated as "not" of its positive one. */
+const OPPOSITE: Record<string, string> = {
+  not_equals: 'equals',
+  not_contains: 'contains',
+  not_in: 'in',
+  has_none: 'has_any',
+  is_false: 'is_true',
+  is_empty: 'is_not_empty',
+  not_in_range: 'in_range',
+};
+
+function compareOne(value: Value, operator: string, target: Value): boolean {
+  const a = text(value);
+  const b = text(target);
+  switch (operator) {
+    case 'equals': {
+      if (a !== undefined && b !== undefined) return a === b;
+      const left = toNumber(value);
+      return value === target || (left !== undefined && left === toNumber(target)) || (value !== undefined && value !== null && b !== undefined && String(value).toLowerCase() === b);
+    }
+    case 'contains': return a !== undefined && b !== undefined && a.includes(b);
+    case 'starts_with': return a !== undefined && b !== undefined && a.startsWith(b);
+    case 'ends_with': return a !== undefined && b !== undefined && a.endsWith(b);
+    case 'in':
+    case 'has_any': return splitList(target).some(item => compareOne(value, 'equals', item));
+    case 'is_not_empty': return !(value === undefined || value === null || (typeof value === 'string' && !value.trim()));
+    case 'is_true': return value === true || value === 'true' || value === 1;
+    case 'in_last_days':
+    case 'in_last_weeks':
+    case 'in_last_months':
+    case 'before_date':
+    case 'after_date': {
+      const range = resolveTimeRange(dateConditionWindow({ operator, value: target }));
+      return !!range && inTimeRange(toTimestamp(value), range);
+    }
+  }
+  const left = toNumber(value);
+  if (left === undefined) return false;
+  if (operator === 'between') {
+    const [min, max] = (Array.isArray(target) ? target : String(target ?? '').split(',')).map(toNumber);
+    return min !== undefined && max !== undefined && left >= min && left <= max;
+  }
+  const right = toNumber(target);
+  if (right === undefined) return false;
+  switch (operator) {
+    case 'greater_than': return left > right;
+    case 'less_than': return left < right;
+    case 'greater_than_or_equal': return left >= right;
+    case 'less_than_or_equal': return left <= right;
+    default: return false;
   }
 }
 
-function getFieldValue(customer: ShopifyCustomer, field: string, enrichment?: CustomerEnrichment): ConditionValue {
-  const addr = getPrimaryAddress(customer);
+/** Compares a value, or a list of values where any one may match. */
+function compare(value: Value, operator: string, target: Value): boolean {
+  const positive = OPPOSITE[operator];
+  if (positive) return !compare(value, positive, target);
+  return Array.isArray(value) ? value.some(item => compareOne(item, operator, target)) : compareOne(value, operator, target);
+}
 
-  // ─── Custom Events (dynamic: `custom_event:<name>`) ───
-  if (field.startsWith('custom_event:')) {
-    const name = field.slice('custom_event:'.length);
-    const records = enrichment?.customEvents?.events?.[name];
-    return Array.isArray(records) && records.length > 0;
+// ─── Lists ──────────────────────────────────────────────────────────────────
+
+let countryNames: Intl.DisplayNames | undefined;
+export const canonicalCountry = (value: string): string => {
+  const code = value.trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(code)) return value.trim().toLowerCase();
+  countryNames ??= new Intl.DisplayNames(['en'], { type: 'region' });
+  return (countryNames.of(code) ?? code).toLowerCase();
+};
+/** Sources spell the same place differently: "National Capital Territory of Delhi" is Delhi. */
+export const canonicalState = (value: string): string =>
+  value.trim().toLowerCase().replace(/^national capital territory of /, '').replace(/&/g, 'and').replace(/\s+/g, ' ');
+
+const CANONICAL: Record<string, (value: string) => string> = { location_country: canonicalCountry, location_state: canonicalState };
+
+function primaryAddress(customer: ShopifyCustomer): Record<string, any> {
+  return (customer.addresses?.find(address => address.default) ?? customer.addresses?.[0] ?? customer.default_address ?? {}) as Record<string, any>;
+}
+
+/** Shopify's address first, then the details another source (such as Nitro) saved on the contact. */
+export function placeOf(customer: ShopifyCustomer, contact: Pick<ContactEnrichment, 'customFields'> | undefined, part: 'city' | 'state' | 'country' | 'postal'): string {
+  const address = primaryAddress(customer);
+  const fields = contact?.customFields ?? {};
+  const fromShopify = { city: address.city, state: address.province, country: address.country ?? address.country_code, postal: address.zip }[part];
+  const fromContact = part === 'postal' ? fields.postal ?? fields.pincode ?? fields.zip : fields[part] ?? fields[`custom_${part}`];
+  return String(fromShopify || fromContact || '').trim();
+}
+
+const ordersCount = (customer: ShopifyCustomer, enrichment?: CustomerEnrichment) =>
+  Math.max(Number(customer.orders_count) || 0, enrichment?.orders?.length ?? 0);
+
+function listValues(customer: ShopifyCustomer, field: string, enrichment?: CustomerEnrichment): string[] | undefined {
+  const contact = enrichment?.contact;
+  const place = (part: Parameters<typeof placeOf>[2]) => { const value = placeOf(customer, contact, part); return value ? [value] : []; };
+  switch (field) {
+    case 'customer_tags': return [...new Set([...splitTags(customer.tags), ...(contact?.tags ?? [])])];
+    case 'contact_tags': return contact?.tags ?? [];
+    case 'wa_contact_source': return contact?.sources ?? ['Shopify', 'SHOPIFY'];
+    case 'wa_opt_in_status': return [contact?.optInStatus || 'NOT_SET'];
+    case 'location_country': return place('country');
+    case 'location_city': return place('city');
+    case 'location_state': return place('state');
+    case 'in_segment': return enrichment?.segments ?? [];
+    case 'in_journey': return (enrichment?.journeys ?? []).map(entry => entry.journeyId);
+    case 'received_template': return received(enrichment).map(log => log.templateName).filter(Boolean);
+    case 'engaged_campaign_id': return (enrichment?.campaignLogs ?? []).filter(isRead).map(log => log.campaignId);
+    case 'buyer_type': { const orders = ordersCount(customer, enrichment); return [orders === 0 ? 'never' : orders === 1 ? 'first_time' : 'repeat']; }
+    default: return undefined;
+  }
+}
+
+function compareList(field: string, list: string[], operator: string, target: Value): boolean {
+  const positive = OPPOSITE[operator];
+  if (positive) return !compareList(field, list, positive, target);
+  if (operator === 'is_not_empty') return list.length > 0;
+  const canonical = CANONICAL[field] ?? ((value: string) => value.trim().toLowerCase());
+  const own = list.map(canonical);
+  if (operator === 'has_any' || operator === 'in') return splitList(target).some(item => own.includes(canonical(item)));
+  if (operator === 'has_all') { const wanted = splitList(target); return wanted.length > 0 && wanted.every(item => own.includes(canonical(item))); }
+  const wanted = canonical(String(target ?? ''));
+  // Conditions saved with "contains" keep matching part of a tag, as they always did.
+  if (operator === 'contains') return own.join(', ').includes(wanted);
+  return own.some(item => compareOne(item, operator, wanted));
+}
+
+// ─── Events ─────────────────────────────────────────────────────────────────
+
+const isCod = (order: ShopifyOrder) =>
+  [...(order.payment_gateway_names ?? []), order.gateway ?? ''].some(name => /cash on delivery|\bcod\b/i.test(name));
+
+function orderRecord(order: ShopifyOrder, enrichment: CustomerEnrichment, at: unknown = order.created_at): EventRecord {
+  const raw = order as ShopifyOrder & Record<string, any>;
+  const gateways = order.payment_gateway_names ?? [];
+  return {
+    timestamp: toTimestamp(at) ?? 0,
+    props: {
+      order_total: Number(order.total_price || 0),
+      discount_code: (raw.discount_codes ?? []).map((discount: any) => discount.code).filter(Boolean),
+      payment_method: gateways,
+      payment_type: isCod(order) ? 'cod' : gateways.length || order.gateway ? 'prepaid' : '',
+      shipping_method: (raw.shipping_lines ?? []).map((line: any) => line.title).filter(Boolean),
+      fulfillment_status: order.fulfillment_status || 'unfulfilled',
+      financial_status: order.financial_status || '',
+      item_count: (order.line_items ?? []).reduce((sum, item) => sum + (Number(item.quantity) || 0), 0),
+    },
+    items: (order.line_items ?? []).map(item => {
+      const line = item as typeof item & Record<string, any>;
+      const id = String(line.product_id ?? '');
+      const product = enrichment.products?.get(id);
+      const name = item.title || item.name || '';
+      const vendor = line.vendor || product?.vendor || '';
+      return {
+        product_id: id, product_name: name, product_title: name,
+        product_price: Number(item.price || 0),
+        product_vendor: vendor, vendor,
+        product_type: product?.type ?? '',
+        product_tags: product?.tags ?? [],
+        quantity: Number(item.quantity) || 0,
+        sku: line.sku || '',
+      };
+    }),
+  };
+}
+
+const ordersWhere = (enrichment: CustomerEnrichment, keep: (order: any) => boolean, at?: (order: any) => unknown) =>
+  (enrichment.orders ?? []).filter(keep).map(order => orderRecord(order, enrichment, at?.(order) ?? order.created_at));
+
+const fulfilments = (order: any): any[] => order.fulfillments ?? [];
+const shipmentAt = (...states: string[]) => (order: any) => fulfilments(order).find(item => states.includes(item?.shipment_status))?.updated_at;
+const hasShipment = (...states: string[]) => (order: any) => fulfilments(order).some(item => states.includes(item?.shipment_status));
+const fulfilledAt = (order: any) => fulfilments(order)[0]?.created_at;
+
+const received = (enrichment?: CustomerEnrichment) =>
+  (enrichment?.campaignLogs ?? []).filter(log => log.status !== 'FAILED' && log.status !== 'PENDING');
+const isRead = (log: CampaignLogRecord) => log.readAt !== null || ['READ', 'CLICKED', 'REPLIED'].includes(log.status);
+const isDelivered = (log: CampaignLogRecord) => log.deliveredAt !== null || log.status === 'DELIVERED' || isRead(log);
+
+const campaignRecord = (log: CampaignLogRecord, at: number | null = log.createdAt): EventRecord => ({
+  timestamp: at ?? log.createdAt,
+  props: {
+    campaign_id: log.campaignId,
+    template_name: log.templateName,
+    campaign_type: log.campaignType,
+    send_date: log.createdAt,
+    delivery_status: log.status === 'FAILED' || log.status === 'PENDING' ? log.status : isRead(log) ? 'READ' : isDelivered(log) ? 'DELIVERED' : 'SENT',
+  },
+});
+
+const journeyRecords = (enrichment: CustomerEnrichment, keep: (entry: JourneyRecord) => boolean, at: (entry: JourneyRecord) => number | null = entry => entry.enrolledAt) =>
+  (enrichment.journeys ?? []).filter(keep).map((entry): EventRecord => ({
+    timestamp: at(entry) ?? entry.enrolledAt,
+    props: { journey_id: entry.journeyId, enrollment_date: entry.enrolledAt, completion_date: entry.completedAt, current_node: entry.currentNode, journey_status: entry.status },
+  }));
+
+const flowRecords = (enrichment: CustomerEnrichment, keep: (entry: FlowRecord) => boolean) =>
+  (enrichment.flows ?? []).filter(keep).map((entry): EventRecord => ({
+    timestamp: entry.completedAt ?? entry.createdAt,
+    props: { flow_id: entry.flowId, response_value: JSON.stringify(entry.responseData ?? {}), completion_date: entry.completedAt },
+  }));
+
+/** An order that arrived just before the "abandoned" notice belongs to the same checkout. */
+const SAME_CHECKOUT = 60 * 60 * 1000;
+const orderedSince = (enrichment: CustomerEnrichment, at: number) =>
+  (enrichment.orders ?? []).some(order => (toTimestamp(order.created_at) ?? 0) >= at - SAME_CHECKOUT);
+
+const first = (value: unknown): boolean => value !== undefined && value !== null;
+
+interface EventField {
+  records: (enrichment: CustomerEnrichment, customer: ShopifyCustomer) => EventRecord[];
+  /** What the condition's own value is compared with, e.g. the chosen product. */
+  keys?: string[];
+}
+
+const all = () => true;
+const PRODUCT = ['product_id', 'product_name', 'product_title'];
+
+export const EVENT_FIELDS: Record<string, EventField> = {
+  // Orders
+  event_order_created: { records: e => ordersWhere(e, all) },
+  event_order_paid: { records: e => ordersWhere(e, o => o.financial_status === 'paid', o => o.processed_at) },
+  event_first_order: { records: e => ordersWhere(e, all).slice(-1) },
+  event_repeat_order: { records: e => ordersWhere(e, all).slice(0, -1) },
+  event_order_updated: { records: e => ordersWhere(e, all, o => o.updated_at) },
+  event_order_cancelled: { records: e => ordersWhere(e, o => first(o.cancelled_at), o => o.cancelled_at) },
+  event_order_refunded: { records: e => ordersWhere(e, o => /refunded/.test(o.financial_status ?? ''), o => o.refunds?.[0]?.created_at) },
+  event_order_fulfilled: { records: e => ordersWhere(e, o => o.fulfillment_status === 'fulfilled', fulfilledAt) },
+  event_order_partially_fulfilled: { records: e => ordersWhere(e, o => o.fulfillment_status === 'partial', fulfilledAt) },
+  event_order_shipped: { records: e => ordersWhere(e, o => fulfilments(o).some(f => f?.status === 'success') || hasShipment('in_transit', 'out_for_delivery', 'delivered')(o), fulfilledAt) },
+  event_out_for_delivery: { records: e => ordersWhere(e, hasShipment('out_for_delivery'), shipmentAt('out_for_delivery')) },
+  event_order_delivered: { records: e => ordersWhere(e, hasShipment('delivered'), shipmentAt('delivered')) },
+  ordered_specific_product: { records: e => ordersWhere(e, all), keys: PRODUCT },
+  ordered_from_collection: { records: e => ordersWhere(e, all), keys: ['collection_id'] },
+  ordered_product_vendor: { records: e => ordersWhere(e, all), keys: ['vendor'] },
+  ordered_product_type: { records: e => ordersWhere(e, all), keys: ['product_type'] },
+  order_discount_code: { records: e => ordersWhere(e, o => o.discount_codes?.length), keys: ['discount_code'] },
+  order_shipping_method: { records: e => ordersWhere(e, all), keys: ['shipping_method'] },
+  order_payment_method: { records: e => ordersWhere(e, all), keys: ['payment_method', 'payment_type'] },
+  // Abandoned checkouts
+  event_checkout_abandoned: { records: e => e.carts ?? [] },
+  event_abandoned_not_ordered: { records: e => (e.carts ?? []).filter(cart => !orderedSince(e, cart.timestamp)) },
+  event_cart_abandoned: {
+    records: (e, customer) => [...(e.carts ?? []), ...(ordersCount(customer, e) === 0 ? e.storefront?.addedToCart ?? [] : [])],
+  },
+  event_checkout_started: { records: e => [...(e.carts ?? []), ...ordersWhere(e, all)] },
+  // Website
+  event_product_viewed: { records: e => e.storefront?.viewed ?? [] },
+  viewed_product: { records: e => e.storefront?.viewed ?? [], keys: PRODUCT },
+  event_product_added_to_cart: { records: e => e.storefront?.addedToCart ?? [] },
+  added_product_to_cart: { records: e => e.storefront?.addedToCart ?? [], keys: PRODUCT },
+  event_product_removed_from_cart: { records: e => e.storefront?.removedFromCart ?? [] },
+  event_collection_viewed: { records: e => e.storefront?.collections ?? [] },
+  event_product_searched: { records: e => e.storefront?.searches ?? [] },
+  event_active_on_site: { records: e => e.storefront?.active ?? [] },
+  event_customer_created: { records: (_, customer) => [{ timestamp: toTimestamp(customer.created_at) ?? 0, props: {} }] },
+  event_customer_updated: { records: (_, customer) => [{ timestamp: toTimestamp(customer.updated_at) ?? 0, props: {} }] },
+  // WhatsApp campaigns
+  campaign_received_specific: { records: e => received(e).map(log => campaignRecord(log)), keys: ['campaign_id'] },
+  campaign_delivered_specific: { records: e => received(e).filter(isDelivered).map(log => campaignRecord(log, log.deliveredAt)), keys: ['campaign_id'] },
+  campaign_opened_specific: { records: e => received(e).filter(isRead).map(log => campaignRecord(log, log.readAt)), keys: ['campaign_id'] },
+  campaign_replied_specific: { records: e => received(e).filter(log => log.repliedAt !== null || log.status === 'REPLIED').map(log => campaignRecord(log, log.repliedAt)), keys: ['campaign_id'] },
+  campaign_failed_specific: { records: e => (e.campaignLogs ?? []).filter(log => log.status === 'FAILED').map(log => campaignRecord(log)), keys: ['campaign_id'] },
+  campaign_clicked_specific: { records: e => (e.campaignLogs ?? []).filter(log => log.clickedAt !== null).map(log => campaignRecord(log, log.clickedAt)), keys: ['campaign_id'] },
+  campaign_converted_specific: { records: e => (e.campaignLogs ?? []).filter(log => log.convertedAt !== null).map(log => campaignRecord(log, log.convertedAt)), keys: ['campaign_id'] },
+  wa_message_received: { records: e => (e.messages ?? []).filter(message => message.direction === 'INBOUND').map(message => ({ timestamp: message.createdAt, props: {} })) },
+  // Journeys and forms
+  journey_completed_specific: { records: e => journeyRecords(e, entry => entry.status === 'COMPLETED', entry => entry.completedAt), keys: ['journey_id'] },
+  journey_active_in: { records: e => journeyRecords(e, entry => entry.status === 'ACTIVE' || entry.status === 'WAITING'), keys: ['journey_id'] },
+  journey_dropped_off: { records: e => journeyRecords(e, entry => /FAILED|DROPPED|EXITED/.test(entry.status)), keys: ['journey_id'] },
+  flow_completed_specific: { records: e => flowRecords(e, entry => entry.completedAt !== null), keys: ['flow_id'] },
+  flow_started_specific: { records: e => flowRecords(e, all), keys: ['flow_id'] },
+  flow_dropout: { records: e => flowRecords(e, entry => entry.completedAt === null), keys: ['flow_id'] },
+};
+
+const NO_VALUE = new Set(['is_true', 'is_false', 'is_empty', 'is_not_empty']);
+
+export const isEventField = (field: string): boolean => field in EVENT_FIELDS || field.startsWith('custom_event:');
+
+const hasValue = (value: unknown): boolean =>
+  Array.isArray(value) ? value.some(hasValue) : value !== undefined && value !== null && String(value).trim() !== '';
+
+const hasFrequency = (condition: SegmentCondition): boolean =>
+  Boolean(condition.frequency?.type) && Number.isFinite(Number(condition.frequency?.count));
+
+/** Every place a "where" can look: each product joined with its order, or the event itself. */
+const candidatesOf = (record: EventRecord, collections: CustomerEnrichment['collections']): Array<Record<string, unknown>> =>
+  record.items?.length
+    ? record.items.map(item => ({
+        ...record.props,
+        ...item,
+        collection_id: collections ? [...collections].filter(([, products]) => products.has(String(item.product_id))).map(([id]) => id) : [],
+      }))
+    : [record.props];
+
+function matchesEvent(customer: ShopifyCustomer, condition: SegmentCondition, range: TimeRange | null, enrichment: CustomerEnrichment): boolean {
+  const { field } = condition;
+  const negative = condition.operator in OPPOSITE;
+  const operator = OPPOSITE[condition.operator] ?? condition.operator;
+  const spec: EventField = EVENT_FIELDS[field] ?? { records: e => e.customEvents?.[field.slice('custom_event:'.length)] ?? [] };
+  const keys = spec.keys;
+  // Campaign conditions may be "Did" plus a chosen campaign; without one they mean any campaign.
+  const ownValue = keys && hasValue(condition.value) && (!NO_VALUE.has(condition.operator) || field.startsWith('campaign_'));
+  const valueOperator = NO_VALUE.has(condition.operator) ? 'in' : operator;
+  const filters = (condition.subFilters ?? []).filter(filter => NO_VALUE.has(filter.operator) || hasValue(filter.value));
+
+  const matching = spec.records(enrichment, customer).filter(record => {
+    if (range && !inTimeRange(record.timestamp, range)) return false;
+    return candidatesOf(record, enrichment.collections).some(candidate => {
+      if (ownValue) {
+        const matched = keys.some(key => candidate[key] !== undefined && candidate[key] !== '' && compare(candidate[key], valueOperator, condition.value));
+        if (!matched) return false;
+      }
+      if (!filters.length) return true;
+      const results = filters.map(filter => compare(candidate[filter.property], filter.operator, filter.value));
+      return condition.subFilterOperator === 'OR' ? results.some(Boolean) : results.every(Boolean);
+    });
+  });
+
+  let count = matching.length;
+  if (!range && !filters.length && !ownValue) {
+    // Shopify's own order total also covers orders too old to be downloaded.
+    const known = Number(customer.orders_count) || 0;
+    if (field === 'event_order_created') count = Math.max(count, known);
+    else if (field === 'event_repeat_order') count = Math.max(count, known - 1);
+    else if (field === 'event_first_order') count = ordersCount(customer, enrichment) === 1 ? 1 : 0;
   }
 
-  // ─── Contact custom fields (dynamic: `contact_field:<key>`) ───
+  let matched = count > 0;
+  if (hasFrequency(condition)) {
+    const wanted = Number(condition.frequency!.count);
+    switch (condition.frequency!.type) {
+      case 'at_least': matched = count >= wanted; break;
+      case 'at_most': matched = count <= wanted; break;
+      case 'exactly': matched = count === wanted; break;
+      case 'between': matched = count >= wanted && count <= Number(condition.frequency!.max ?? wanted); break;
+    }
+  }
+  return negative ? !matched : matched;
+}
+
+// ─── Single values ──────────────────────────────────────────────────────────
+
+const DATE_FIELDS = new Set([
+  'customer_since', 'first_order_date', 'last_order_date', 'wa_last_inbound_message', 'wa_last_outbound_message',
+  'wa_opt_in_date', 'campaign_last_received_date', 'campaign_last_converted_at', 'journey_enrolled_date',
+  'flow_last_interaction', 'chat_last_conversation_date', 'chat_last_closed_date', 'contact_created_date',
+  'last_message_sent', 'last_abandoned_cart_date', 'last_seen',
+]);
+const DATE_OPERATORS = new Set(['in_range', 'not_in_range', 'in_last_days', 'in_last_weeks', 'in_last_months', 'before_date', 'after_date']);
+
+const latest = (times: Array<number | null | undefined>): number | undefined => {
+  const known = times.filter((time): time is number => typeof time === 'number' && time > 0);
+  return known.length ? Math.max(...known) : undefined;
+};
+const percent = (part: number, whole: number) => (whole === 0 ? 0 : Math.round((part / whole) * 100));
+
+/** Totals over a period: keep only what happened in it. */
+function within(enrichment: CustomerEnrichment, range: TimeRange): CustomerEnrichment {
+  const keep = (at: number | null | undefined) => inTimeRange(at, range);
+  return {
+    ...enrichment,
+    orders: enrichment.orders?.filter(order => keep(toTimestamp(order.created_at))),
+    campaignLogs: enrichment.campaignLogs?.filter(log => keep(log.createdAt)),
+    carts: enrichment.carts?.filter(cart => keep(cart.timestamp)),
+    journeys: enrichment.journeys?.filter(entry => keep(entry.enrolledAt)),
+    flows: enrichment.flows?.filter(entry => keep(entry.completedAt ?? entry.createdAt)),
+    messages: enrichment.messages?.filter(message => keep(message.createdAt)),
+    conversations: enrichment.conversations?.filter(entry => keep(entry.createdAt)),
+  };
+}
+
+const consent = (customer: ShopifyCustomer, contact: ContactEnrichment | undefined, channel: 'email' | 'sms'): boolean => {
+  const raw = customer as ShopifyCustomer & Record<string, any>;
+  if (raw[`${channel}_marketing_consent`]?.state) return raw[`${channel}_marketing_consent`].state === 'subscribed';
+  if (channel === 'email' && raw.accepts_marketing) return true;
+  return [...splitTags(customer.tags), ...(contact?.tags ?? [])].includes(`shopify-${channel}-subscribed`);
+};
+
+function getFieldValue(customer: ShopifyCustomer, field: string, enrichment: CustomerEnrichment, inPeriod: boolean): Value {
+  const contact = enrichment.contact;
+  const orders = enrichment.orders ?? [];
+  const logs = enrichment.campaignLogs ?? [];
+  const messages = enrichment.messages ?? [];
+  const conversations = enrichment.conversations ?? [];
+  const journeys = enrichment.journeys ?? [];
+  const flows = enrichment.flows ?? [];
+  const orderTotal = inPeriod ? orders.length : Number(customer.orders_count) || orders.length;
+  const kept = orders.filter(order => !order.cancelled_at);
+  const spent = inPeriod ? kept.reduce((sum, order) => sum + Number(order.total_price || 0), 0) : Number(customer.total_spent || 0);
+  const lastOrder = toTimestamp(orders[0]?.created_at);
+
   if (field.startsWith('contact_field:')) {
-    const raw = (enrichment?.contact?.customFields || {})[field.slice('contact_field:'.length)];
+    const raw = (contact?.customFields ?? {})[field.slice('contact_field:'.length)];
     if (raw === undefined || raw === null || raw === '') return undefined;
-    const text = String(raw).trim();
-    if (/^-?\d+(\.\d+)?$/.test(text)) return Number(text);
-    if (/^\d{4}-\d{1,2}-\d{1,2}/.test(text) && Number.isFinite(Date.parse(text))) return Date.parse(text);
-    return text;
+    const value = String(raw).trim();
+    if (/^-?\d+(\.\d+)?$/.test(value)) return Number(value);
+    if (/^\d{4}-\d{1,2}-\d{1,2}/.test(value) && Number.isFinite(Date.parse(value))) return Date.parse(value);
+    return value;
   }
 
   switch (field) {
-    // ─── Customer Attributes ───
-    case 'customer_name':
-      return `${customer.first_name || ''} ${customer.last_name || ''}`.trim();
-    case 'customer_email':
-      return customer.email || '';
-    case 'customer_phone':
-      return customer.phone || '';
-    case 'customer_tags':
-      return customer.tags || '';
-    case 'location_country':
-      return addr?.country || '';
-    case 'location_city':
-      return addr?.city || '';
-    case 'location_state':
-      return addr?.province || '';
-    case 'location_postal_code':
-      return addr?.zip || '';
-    case 'location_address':
-      return addr ? `${(addr as any).address1 || ''} ${(addr as any).address2 || ''}`.trim() : '';
-    case 'customer_since':
-      return customer.created_at ? new Date(customer.created_at).getTime() : undefined;
+    // Customer
+    case 'customer_name': return `${customer.first_name || ''} ${customer.last_name || ''}`.trim();
+    case 'customer_email': return customer.email || '';
+    case 'customer_phone': return customer.phone || customer.default_address?.phone || '';
+    case 'location_postal_code': return placeOf(customer, contact, 'postal');
+    case 'location_address': { const address = primaryAddress(customer); return `${address.address1 || ''} ${address.address2 || ''}`.trim(); }
+    case 'customer_since': return toTimestamp(customer.created_at);
     case 'marketing_opt_in':
     case 'accepts_marketing':
-      return !!(customer as any).accepts_marketing || !!(customer as any).verified_email;
-    case 'sms_opt_in':
-      return false;
-    case 'email_opt_in':
-      return !!(customer as any).accepts_marketing || !!(customer as any).verified_email;
+    case 'email_opt_in': return consent(customer, contact, 'email');
+    case 'sms_opt_in': return consent(customer, contact, 'sms');
 
-    // ─── Order History ───
-    case 'total_orders':
-      return Number(customer.orders_count || 0);
-    case 'total_spent':
-      return Number(customer.total_spent || 0);
-    case 'average_order_value': {
-      const orders = Number(customer.orders_count || 0);
-      const spent = Number(customer.total_spent || 0);
-      return orders > 0 ? spent / orders : 0;
-    }
-    case 'first_order_date': {
-      if (enrichment?.orders?.length) {
-        const sorted = [...enrichment.orders].sort((a, b) =>
-          new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime()
-        );
-        return sorted[0]?.created_at ? new Date(sorted[0].created_at).getTime() : undefined;
-      }
-      return customer.created_at ? new Date(customer.created_at).getTime() : undefined;
-    }
-    case 'last_order_date': {
-      if (enrichment?.orders?.length) {
-        const sorted = [...enrichment.orders].sort((a, b) =>
-          new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
-        );
-        return sorted[0]?.created_at ? new Date(sorted[0].created_at).getTime() : undefined;
-      }
-      return customer.updated_at ? new Date(customer.updated_at).getTime() : undefined;
-    }
-    case 'days_since_last_order': {
-      let lastOrderTs = 0;
-      if (enrichment?.orders?.length) {
-        const sorted = [...enrichment.orders].sort((a, b) =>
-          new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
-        );
-        lastOrderTs = sorted[0]?.created_at ? new Date(sorted[0].created_at).getTime() : 0;
-      } else {
-        lastOrderTs = customer.updated_at ? new Date(customer.updated_at).getTime() : 0;
-      }
-      return lastOrderTs > 0 ? Math.floor((Date.now() - lastOrderTs) / 86400000) : 999;
-    }
-    case 'orders_in_last_x_days': {
-      if (!enrichment?.orders?.length) return Number(customer.orders_count || 0);
-      const now = Date.now();
-      return enrichment.orders.filter(o => {
-        const ts = o.created_at ? new Date(o.created_at).getTime() : 0;
-        return ts > 0 && (now - ts) < 86400000 * 365;
-      }).length;
-    }
-    case 'total_items_purchased': {
-      if (!enrichment?.orders?.length) return 0;
-      return enrichment.orders.reduce((sum, order) => {
-        return sum + (order.line_items || []).reduce((s, li) => s + (li.quantity || 0), 0);
-      }, 0);
-    }
-    case 'favorite_product_category':
-      return '';
-    case 'never_ordered':
-      return Number(customer.orders_count || 0) === 0;
-    case 'ordered_specific_product': {
-      if (!enrichment?.orders?.length) return false;
-      const allProducts = enrichment.orders.flatMap(o =>
-        (o.line_items || []).map(li => li.title || li.name || '')
-      );
-      return allProducts.join(',');
-    }
-    case 'ordered_from_collection':
-      return false;
-
-    // ─── Advanced Order Filters ───
-    case 'ordered_product_vendor': {
-      if (!enrichment?.orders?.length) return '';
-      const vendors = enrichment.orders.flatMap(o =>
-        (o.line_items || []).map(li => (li as any).vendor || '')
-      );
-      return vendors.join(',');
-    }
-    case 'ordered_product_type': {
-      if (!enrichment?.orders?.length) return '';
-      const types = enrichment.orders.flatMap(o =>
-        (o.line_items || []).map(li => (li as any).product_type || '')
-      );
-      return types.join(',');
-    }
-    case 'order_discount_code': {
-      if (!enrichment?.orders?.length) return '';
-      const codes = enrichment.orders.flatMap(o =>
-        ((o as any).discount_codes || []).map((d: any) => d.code || '')
-      );
-      return codes.join(',');
-    }
-    case 'order_shipping_method': {
-      if (!enrichment?.orders?.length) return '';
-      const methods = enrichment.orders.flatMap(o =>
-        ((o as any).shipping_lines || []).map((s: any) => s.title || '')
-      );
-      return methods.join(',');
-    }
-    case 'order_payment_method': {
-      if (!enrichment?.orders?.length) return '';
-      const gateways = enrichment.orders.flatMap(o =>
-        (o as any).payment_gateway_names || []
-      );
-      return gateways.join(',');
-    }
-    case 'order_fulfillment_status': {
-      if (!enrichment?.orders?.length) return '';
-      return enrichment.orders[0]?.fulfillment_status || 'unfulfilled';
-    }
-    case 'order_financial_status': {
-      if (!enrichment?.orders?.length) return '';
-      return enrichment.orders[0]?.financial_status || '';
-    }
-    case 'clv_tier': {
-      const totalSpent = Number(customer.total_spent || 0);
-      if (totalSpent >= 10000) return 'premium';
-      if (totalSpent >= 5000) return 'high';
-      if (totalSpent >= 1000) return 'medium';
-      return 'low';
-    }
+    // Orders
+    case 'total_orders': return orderTotal;
+    case 'total_spent': return spent;
+    case 'average_order_value': { const count = inPeriod ? kept.length : orderTotal; return count > 0 ? spent / count : 0; }
+    case 'first_order_date': return toTimestamp(orders[orders.length - 1]?.created_at);
+    case 'last_order_date': return lastOrder;
+    case 'days_since_last_order': return lastOrder ? Math.floor((Date.now() - lastOrder) / DAY) : 999;
+    // Saved without a period, this has always meant the last 365 days.
+    case 'orders_in_last_x_days': return inPeriod ? orders.length : orders.filter(order => Date.now() - (toTimestamp(order.created_at) ?? 0) < 365 * DAY).length;
+    case 'total_items_purchased': return orders.reduce((sum, order) => sum + (order.line_items ?? []).reduce((n, item) => n + (Number(item.quantity) || 0), 0), 0);
+    case 'never_ordered': return inPeriod ? orders.length === 0 : ordersCount(customer, enrichment) === 0;
+    case 'order_fulfillment_status': return orders[0] ? orders[0].fulfillment_status || 'unfulfilled' : '';
+    case 'order_financial_status': return orders[0]?.financial_status || '';
+    case 'order_currency': return orders[0]?.currency || '';
+    case 'clv_tier': return spent >= 10000 ? 'premium' : spent >= 5000 ? 'high' : spent >= 1000 ? 'medium' : 'low';
     case 'repeat_product_buyer': {
-      if (!enrichment?.orders?.length) return false;
-      const productCounts = new Map<string, number>();
-      for (const order of enrichment.orders) {
-        for (const li of order.line_items || []) {
-          const key = li.title || li.name || '';
-          if (key) productCounts.set(key, (productCounts.get(key) || 0) + 1);
-        }
-      }
-      return Array.from(productCounts.values()).some(c => c >= 2);
-    }
-    case 'order_currency': {
-      if (!enrichment?.orders?.length) return '';
-      return (enrichment.orders[0] as any).currency || '';
+      const seen = new Map<string, number>();
+      for (const order of orders) for (const name of new Set((order.line_items ?? []).map(item => item.title || item.name || ''))) if (name) seen.set(name, (seen.get(name) ?? 0) + 1);
+      return [...seen.values()].some(count => count >= 2);
     }
 
-    // ─── WhatsApp Channel ───
-    case 'wa_last_message_status':
-      return enrichment?.conversations?.lastMessageStatus || '';
-    case 'wa_conversation_state': {
-      const convos = enrichment?.conversations?.conversations || [];
-      const open = convos.find(c => c.status === 'OPEN');
-      return open ? 'OPEN' : convos.length > 0 ? convos[0].status : '';
-    }
-    case 'wa_reply_rate': {
-      const totalIn = enrichment?.conversations?.totalInbound ?? 0;
-      const totalOut = enrichment?.conversations?.totalOutbound ?? 0;
-      if (totalOut === 0) return 0;
-      return Math.round((totalIn / totalOut) * 100);
-    }
+    // WhatsApp
+    case 'wa_opted_in': return contact?.optInStatus === 'OPTED_IN';
+    case 'wa_opt_in_date': return contact?.optInAt ?? undefined;
+    case 'wa_last_message_status': return [...messages].sort((a, b) => b.createdAt - a.createdAt)[0]?.status ?? '';
+    case 'wa_conversation_state': return (conversations.find(entry => entry.status === 'OPEN') ?? conversations[0])?.status ?? '';
+    case 'wa_reply_rate': return percent(messages.filter(m => m.direction === 'INBOUND').length, messages.filter(m => m.direction === 'OUTBOUND').length);
     case 'wa_avg_response_time':
-      return enrichment?.conversations?.avgResponseTimeMinutes ?? 0;
-    case 'wa_has_active_conversation': {
-      const convos = enrichment?.conversations?.conversations || [];
-      return convos.some(c => c.status === 'OPEN');
-    }
-    case 'wa_message_frequency':
-      return (enrichment?.conversations?.totalInbound ?? 0) + (enrichment?.conversations?.totalOutbound ?? 0);
-    case 'wa_last_inbound_message':
-      return enrichment?.conversations?.lastInboundAt ?? undefined;
-    case 'wa_last_outbound_message':
-      return enrichment?.conversations?.lastOutboundAt ?? undefined;
+    case 'chat_avg_resolution_time': return 0;
+    case 'wa_has_active_conversation':
+    case 'chat_has_open_conversation': return conversations.some(entry => entry.status === 'OPEN');
+    case 'wa_message_frequency': return messages.length;
+    case 'wa_last_inbound_message': return latest(messages.filter(m => m.direction === 'INBOUND').map(m => m.createdAt));
+    case 'wa_last_outbound_message': return latest(messages.filter(m => m.direction === 'OUTBOUND').map(m => m.createdAt));
     case 'wa_total_conversations':
-      return enrichment?.conversations?.conversations?.length ?? 0;
-    case 'wa_opted_in':
-      return enrichment?.contact?.optInStatus === 'OPTED_IN';
-    case 'wa_opt_in_date':
-      return enrichment?.contact?.optInAt ?? undefined;
-    case 'wa_contact_source':
-      return enrichment?.contact?.source || '';
+    case 'chat_conversation_count': return conversations.length;
+    case 'chat_assigned_to_agent': return conversations.find(entry => entry.assignedTo)?.assignedTo ?? '';
+    case 'chat_last_conversation_date': return latest(conversations.map(entry => entry.lastMessageAt));
+    case 'chat_unread_count': return conversations.reduce((sum, entry) => sum + entry.unreadCount, 0);
+    case 'chat_last_closed_date': return latest(conversations.map(entry => entry.closedAt));
 
-    // ─── Campaign Performance ───
-    case 'campaign_received_specific':
-      return enrichment?.campaignLogs?.lastCampaignId || '';
-    case 'campaign_opened_specific': {
-      const logs = enrichment?.campaignLogs?.logs || [];
-      const opened = logs.filter(l => l.readAt !== null);
-      return opened.length > 0 ? opened.map(l => l.campaignId).join(',') : '';
-    }
-    case 'campaign_clicked_specific': {
-      const logs = enrichment?.campaignLogs?.logs || [];
-      const clicked = logs.filter(l => l.clickedAt !== null);
-      return clicked.length > 0 ? clicked.map(l => l.campaignId).join(',') : '';
-    }
-    case 'campaign_converted_specific': {
-      const logs = enrichment?.campaignLogs?.logs || [];
-      const converted = logs.filter(l => l.convertedAt !== null);
-      return converted.length > 0 ? converted.map(l => l.campaignId).join(',') : '';
-    }
+    // Campaigns
     case 'campaign_total_received':
-      return enrichment?.campaignLogs?.totalReceived ?? 0;
-    case 'campaign_never_received':
-      return (enrichment?.campaignLogs?.totalReceived ?? 0) === 0;
-    case 'campaign_last_received_date':
-      return enrichment?.campaignLogs?.lastMessageSentAt ?? undefined;
-    case 'campaign_delivery_rate': {
-      const total = enrichment?.campaignLogs?.totalReceived ?? 0;
-      if (total === 0) return 0;
-      const logs = enrichment?.campaignLogs?.logs || [];
-      const delivered = logs.filter(l => l.status === 'DELIVERED' || l.status === 'READ' || l.status === 'CLICKED').length;
-      return Math.round((delivered / total) * 100);
-    }
-    case 'campaign_read_rate': {
-      const total = enrichment?.campaignLogs?.totalReceived ?? 0;
-      if (total === 0) return 0;
-      return Math.round(((enrichment?.campaignLogs?.totalOpened ?? 0) / total) * 100);
-    }
-    case 'campaign_last_converted_at': {
-      const logs = enrichment?.campaignLogs?.logs || [];
-      const converted = logs.filter(l => l.convertedAt !== null).sort((a, b) => (b.convertedAt || 0) - (a.convertedAt || 0));
-      return converted[0]?.convertedAt ?? undefined;
-    }
-
-    // ─── Journey Status ───
-    case 'journey_completed_specific': {
-      const completed = (enrichment?.journeys?.enrollments || []).filter(e => e.status === 'COMPLETED');
-      return completed.length > 0 ? completed.map(e => e.journeyId).join(',') : '';
-    }
-    case 'journey_active_in': {
-      const active = (enrichment?.journeys?.enrollments || []).filter(e => e.status === 'ACTIVE');
-      return active.length > 0 ? active.map(e => e.journeyId).join(',') : '';
-    }
-    case 'journey_dropped_off': {
-      const dropped = (enrichment?.journeys?.enrollments || []).filter(e => e.status === 'FAILED' || e.status === 'DROPPED');
-      return dropped.length > 0 ? dropped.map(e => e.journeyId).join(',') : '';
-    }
-    case 'journey_enrollment_count':
-      return enrichment?.journeys?.enrollments?.length ?? 0;
-    case 'journey_completion_rate': {
-      const enrollments = enrichment?.journeys?.enrollments || [];
-      if (enrollments.length === 0) return 0;
-      const completed = enrollments.filter(e => e.status === 'COMPLETED').length;
-      return Math.round((completed / enrollments.length) * 100);
-    }
-    case 'journey_enrolled_date': {
-      const enrollments = enrichment?.journeys?.enrollments || [];
-      if (enrollments.length === 0) return undefined;
-      const sorted = [...enrollments].sort((a, b) => b.enrolledAt - a.enrolledAt);
-      return sorted[0].enrolledAt;
-    }
-    case 'journey_never_enrolled':
-      return (enrichment?.journeys?.enrollments?.length ?? 0) === 0;
-    case 'journey_current_node': {
-      const active = (enrichment?.journeys?.enrollments || []).find(e => e.status === 'ACTIVE');
-      return active?.currentNode || '';
-    }
-
-    // ─── Flow Interactions ───
-    case 'flow_completed_specific': {
-      const completed = (enrichment?.flows?.responses || []).filter(r => r.completedAt !== null);
-      return completed.length > 0 ? completed.map(r => r.flowId).join(',') : '';
-    }
-    case 'flow_started_specific': {
-      const started = enrichment?.flows?.responses || [];
-      return started.length > 0 ? started.map(r => r.flowId).join(',') : '';
-    }
-    case 'flow_dropout': {
-      const dropped = (enrichment?.flows?.responses || []).filter(r => r.completedAt === null);
-      return dropped.length > 0 ? dropped.map(r => r.flowId).join(',') : '';
-    }
-    case 'flow_response_value': {
-      const responses = enrichment?.flows?.responses || [];
-      return responses.map(r => JSON.stringify(r.responseData)).join(',');
-    }
-    case 'flow_total_completed':
-      return (enrichment?.flows?.responses || []).filter(r => r.completedAt !== null).length;
-    case 'flow_last_interaction': {
-      const responses = enrichment?.flows?.responses || [];
-      if (responses.length === 0) return undefined;
-      return Math.max(...responses.map(r => r.createdAt));
-    }
-
-    // ─── Chat & Conversations ───
-    case 'chat_has_open_conversation': {
-      const convos = enrichment?.conversations?.conversations || [];
-      return convos.some(c => c.status === 'OPEN');
-    }
-    case 'chat_assigned_to_agent': {
-      const convos = enrichment?.conversations?.conversations || [];
-      const assigned = convos.find(c => c.assignedTo);
-      return assigned?.assignedTo || '';
-    }
-    case 'chat_conversation_count':
-      return enrichment?.conversations?.conversations?.length ?? 0;
-    case 'chat_avg_resolution_time':
-      return enrichment?.conversations?.avgResponseTimeMinutes ? enrichment.conversations.avgResponseTimeMinutes / 60 : 0;
-    case 'chat_last_conversation_date': {
-      const convos = enrichment?.conversations?.conversations || [];
-      if (convos.length === 0) return undefined;
-      const maxTs = Math.max(...convos.map(c => c.lastMessageAt ?? 0));
-      return maxTs > 0 ? maxTs : undefined;
-    }
-    case 'chat_unread_count': {
-      const convos = enrichment?.conversations?.conversations || [];
-      return convos.reduce((sum, c) => sum + c.unreadCount, 0);
-    }
-    case 'chat_last_closed_date': {
-      const convos = enrichment?.conversations?.conversations || [];
-      const closed = convos.filter(c => c.closedAt).sort((a, b) => (b.closedAt || 0) - (a.closedAt || 0));
-      return closed[0]?.closedAt ?? undefined;
-    }
-
-    // ─── Contact Enrichment ───
-    case 'contact_created_date':
-      return enrichment?.contact?.createdAt ?? undefined;
-    case 'contact_custom_field': {
-      const fields = enrichment?.contact?.customFields || {};
-      return Object.values(fields).join(',');
-    }
-    case 'contact_has_email':
-      return !!(enrichment?.contact?.email || customer.email);
-    case 'contact_has_shopify_link':
-      return !!enrichment?.contact?.shopifyCustomerId;
-    case 'contact_tags': {
-      const tags = enrichment?.contact?.tags || [];
-      return tags.join(',');
-    }
-    case 'contact_has_phone':
-      return !!(enrichment?.contact?.phone || customer.phone);
-
-    // ─── Engagement (from CampaignLog enrichment) ───
-    case 'whatsapp_messages_received':
-      return enrichment?.campaignLogs?.totalReceived ?? 0;
+    case 'whatsapp_messages_received': return received(enrichment).length;
     case 'whatsapp_messages_opened':
-    case 'campaign_opens':
-      return enrichment?.campaignLogs?.totalOpened ?? 0;
+    case 'campaign_opens': return logs.filter(isRead).length;
     case 'whatsapp_messages_clicked':
-    case 'campaign_clicks':
-      return enrichment?.campaignLogs?.totalClicked ?? 0;
-    case 'last_message_sent':
-      return enrichment?.campaignLogs?.lastMessageSentAt ?? undefined;
-    case 'engaged_campaign_id':
-      return enrichment?.campaignLogs?.lastCampaignId ?? '';
-    case 'received_template':
-      return enrichment?.campaignLogs?.lastTemplateId ?? '';
-    case 'journey_enrollment_status':
-    case 'journey_completion_status':
-      return '';
+    case 'campaign_clicks': return logs.filter(log => log.clickedAt !== null).length;
+    case 'campaign_never_received': return received(enrichment).length === 0;
+    case 'campaign_last_received_date':
+    case 'last_message_sent': return latest(received(enrichment).map(log => log.createdAt));
+    case 'campaign_delivery_rate': return percent(logs.filter(isDelivered).length, logs.length);
+    case 'campaign_read_rate': return percent(logs.filter(isRead).length, logs.length);
+    case 'campaign_last_converted_at': return latest(logs.map(log => log.convertedAt));
 
-    // ─── Behavioral ───
-    case 'cart_abandonment_count':
-      return enrichment?.abandonedCheckouts?.count ?? 0;
-    case 'last_abandoned_cart_date':
-      return enrichment?.abandonedCheckouts?.lastAbandonedAt ?? undefined;
-    case 'last_seen': {
-      const lastMsg = enrichment?.campaignLogs?.lastMessageSentAt ?? 0;
-      let lastOrd = 0;
-      if (enrichment?.orders?.length) {
-        const sorted = [...enrichment.orders].sort((a, b) =>
-          new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
-        );
-        lastOrd = sorted[0]?.created_at ? new Date(sorted[0].created_at).getTime() : 0;
-      }
-      const max = Math.max(lastMsg, lastOrd);
-      return max > 0 ? max : undefined;
-    }
+    // Journeys and forms
+    case 'journey_enrollment_count': return journeys.length;
+    case 'journey_completion_rate': return percent(journeys.filter(entry => entry.status === 'COMPLETED').length, journeys.length);
+    case 'journey_enrolled_date': return latest(journeys.map(entry => entry.enrolledAt));
+    case 'journey_never_enrolled': return journeys.length === 0;
+    case 'journey_current_node': return journeys.find(entry => entry.status === 'ACTIVE' || entry.status === 'WAITING')?.currentNode ?? '';
+    case 'flow_response_value': return flows.map(entry => JSON.stringify(entry.responseData ?? {}));
+    case 'flow_total_completed': return flows.filter(entry => entry.completedAt !== null).length;
+    case 'flow_last_interaction': return latest(flows.map(entry => entry.completedAt ?? entry.createdAt));
+
+    // Contact
+    case 'contact_created_date': return contact?.createdAt;
+    case 'contact_custom_field': return Object.values(contact?.customFields ?? {}).join(',');
+    case 'contact_has_email': return Boolean(contact?.email || customer.email);
+    case 'contact_has_shopify_link': return Boolean(contact ? contact.shopifyCustomerId : /^\d+$/.test(String(customer.id)));
+    case 'contact_has_phone': return Boolean(contact?.phone || customer.phone);
+
+    // Behaviour
+    case 'cart_abandonment_count': return enrichment.carts?.length ?? 0;
+    case 'last_abandoned_cart_date': return latest((enrichment.carts ?? []).map(cart => cart.timestamp));
+    case 'last_seen': return latest([lastOrder, ...logs.map(log => log.readAt ?? log.createdAt), ...messages.filter(m => m.direction === 'INBOUND').map(m => m.createdAt)]);
     case 'website_visits':
-    case 'average_session_duration':
-      return 0;
+    case 'average_session_duration': return 0;
 
-    // ─── RFM Analysis ───
-    case 'rfm_recency_score':
-      return enrichment?.rfm?.recency ?? 0;
-    case 'rfm_frequency_score':
-      return enrichment?.rfm?.frequency ?? 0;
-    case 'rfm_monetary_score':
-      return enrichment?.rfm?.monetary ?? 0;
-    case 'rfm_segment':
-      return '';
-
-    // ─── Predictive ───
+    // Scores
+    case 'rfm_recency_score': return enrichment.rfm?.recency ?? 0;
+    case 'rfm_frequency_score': return enrichment.rfm?.frequency ?? 0;
+    case 'rfm_monetary_score': return enrichment.rfm?.monetary ?? 0;
     case 'churn_risk': {
-      const orderCount = Number(customer.orders_count || 0);
-      if (orderCount === 0) return 100;
-      let lastOrderTs = 0;
-      if (enrichment?.orders?.length) {
-        const sorted = [...enrichment.orders].sort((a, b) =>
-          new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
-        );
-        lastOrderTs = sorted[0]?.created_at ? new Date(sorted[0].created_at).getTime() : 0;
-      } else {
-        lastOrderTs = customer.updated_at ? new Date(customer.updated_at).getTime() : 0;
-      }
-      const daysSince = lastOrderTs > 0 ? Math.floor((Date.now() - lastOrderTs) / 86400000) : 999;
-      const customerAge = customer.created_at
-        ? Math.max(Math.floor((Date.now() - new Date(customer.created_at).getTime()) / 86400000), 1)
-        : 365;
-      const avgInterval = customerAge / Math.max(orderCount, 1);
-      if (daysSince > avgInterval * 3) return 90;
-      if (daysSince > avgInterval * 2) return 70;
-      if (daysSince > avgInterval * 1.5) return 50;
-      return 20;
+      const count = ordersCount(customer, enrichment);
+      if (count === 0 || !lastOrder) return 100;
+      const age = Math.max((Date.now() - (toTimestamp(customer.created_at) ?? Date.now() - 365 * DAY)) / DAY, 1);
+      const pace = (Date.now() - lastOrder) / DAY / (age / count);
+      return pace > 3 ? 90 : pace > 2 ? 70 : pace > 1.5 ? 50 : 20;
     }
     case 'lifetime_value_prediction': {
-      const totalSpent = Number(customer.total_spent || 0);
-      const numOrders = Number(customer.orders_count || 0);
-      if (numOrders === 0) return 0;
-      const aov = totalSpent / numOrders;
-      const ageInDays = customer.created_at
-        ? Math.max(Math.floor((Date.now() - new Date(customer.created_at).getTime()) / 86400000), 1)
-        : 365;
-      const ordersPerYear = (numOrders / ageInDays) * 365;
-      return Math.round(aov * ordersPerYear * 3);
+      if (!orderTotal) return 0;
+      const age = Math.max((Date.now() - (toTimestamp(customer.created_at) ?? Date.now() - 365 * DAY)) / DAY, 1);
+      return Math.round((spent / orderTotal) * ((orderTotal / age) * 365) * 3);
     }
-    case 'next_purchase_probability':
-      return 0;
+    case 'next_purchase_probability': return 0;
 
-    // ─── Shopify Events ───
-    case 'event_order_created':
-      return (enrichment?.orders?.length ?? Number(customer.orders_count || 0)) > 0;
-    case 'event_order_paid':
-      return (enrichment?.orders ?? []).some(o => o.financial_status === 'paid');
-    case 'event_first_order':
-      return Number(customer.orders_count || 0) === 1;
-    case 'event_repeat_order':
-      return Number(customer.orders_count || 0) > 1;
-    case 'event_order_fulfilled':
-      return (enrichment?.orders ?? []).some(o => o.fulfillment_status === 'fulfilled');
-    case 'event_order_partially_fulfilled':
-      return (enrichment?.orders ?? []).some(o => o.fulfillment_status === 'partial');
-    case 'event_out_for_delivery':
-      return (enrichment?.orders ?? []).some(o =>
-        ((o as any).fulfillments || []).some((f: any) => f?.shipment_status === 'out_for_delivery')
-      );
-    case 'event_order_shipped':
-      return (enrichment?.orders ?? []).some(o =>
-        ((o as any).fulfillments || []).some((f: any) =>
-          f?.status === 'success' || f?.shipment_status === 'in_transit' ||
-          f?.shipment_status === 'out_for_delivery' || f?.shipment_status === 'delivered'
-        )
-      );
-    case 'event_order_delivered':
-      return (enrichment?.orders ?? []).some(o =>
-        ((o as any).fulfillments || []).some((f: any) => f?.shipment_status === 'delivered')
-      );
-    case 'event_order_updated': {
-      const updTs = customer.updated_at ? new Date(customer.updated_at).getTime() : 0;
-      return updTs > 0 ? updTs : undefined;
-    }
-    case 'event_order_cancelled':
-      return (enrichment?.orders ?? []).some(o => (o as any).cancelled_at != null);
-    case 'event_order_refunded':
-      return (enrichment?.orders ?? []).some(o =>
-        o.financial_status === 'refunded' || o.financial_status === 'partially_refunded'
-      );
-    case 'event_checkout_started':
-      return (enrichment?.abandonedCheckouts?.count ?? 0) > 0 || (enrichment?.orders?.length ?? Number(customer.orders_count || 0)) > 0;
-    case 'event_checkout_abandoned':
-      return (enrichment?.abandonedCheckouts?.count ?? 0) > 0;
-    case 'event_customer_created':
-      return true;
-    case 'event_customer_updated': {
-      const updTs = customer.updated_at ? new Date(customer.updated_at).getTime() : 0;
-      return updTs > 0 ? updTs : undefined;
-    }
-    case 'event_product_viewed':
-      return enrichment?.storefrontEvents?.productViewed ?? false;
-    case 'viewed_product':
-      return (enrichment?.storefrontEvents?.viewedProductIds ?? []).join(',');
-    case 'event_product_added_to_cart':
-      return enrichment?.storefrontEvents?.productAddedToCart ?? false;
-    case 'added_product_to_cart':
-      return (enrichment?.storefrontEvents?.addedToCartProductIds ?? []).join(',');
-    case 'event_collection_viewed':
-      return enrichment?.storefrontEvents?.collectionViewed ?? false;
-    case 'event_active_on_site':
-      return enrichment?.storefrontEvents?.activeOnSite ?? false;
-    case 'event_product_searched':
-      return enrichment?.storefrontEvents?.searched ?? false;
-    case 'event_product_removed_from_cart':
-      return enrichment?.storefrontEvents?.productRemovedFromCart ?? false;
-    case 'event_cart_abandoned': {
-      // Added to cart but never completed an order, OR has an abandoned checkout
-      const addedToCart = enrichment?.storefrontEvents?.productAddedToCart ?? false;
-      const noOrders = Number(customer.orders_count || 0) === 0 && (enrichment?.orders?.length ?? 0) === 0;
-      const abandonedCheckout = (enrichment?.abandonedCheckouts?.count ?? 0) > 0;
-      return (addedToCart && noOrders) || abandonedCheckout;
-    }
-    case 'event_order_edited':
-    case 'event_draft_order_created':
-    case 'event_customer_enabled':
-    case 'event_marketing_consent':
-    case 'event_back_in_stock':
-    case 'event_price_drop':
-      // Not yet tracked (marked coming_soon in field options) — never match silently
-      return false;
-    case 'event_subscription_created':
-    case 'event_subscription_renewed':
-    case 'event_subscription_cancelled':
-      return false;
-
-    // ─── Legacy ───
-    case 'purchased_product':
-    case 'purchased_category':
-    case 'cart_abandoned':
-    case 'email_opened':
-    case 'email_clicked':
-      return false;
-
-    default:
-      if (process.env.NODE_ENV !== 'production') {
-        console.warn(`[SegmentEvaluator] Unknown segment field "${field}" — no evaluator case; condition will not match.`);
-      }
-      return undefined;
+    // Not collected yet: never a match.
+    default: return false;
   }
 }
 
-function opCompare(value: ConditionValue, operator: string, target: ConditionValue): boolean {
-  const valueLower = normalizeString(value);
-  const targetLower = normalizeString(target);
+// ─── Conditions ─────────────────────────────────────────────────────────────
 
-  switch (operator) {
-    case 'equals':
-      return valueLower !== undefined && targetLower !== undefined ? valueLower === targetLower : value === target;
-    case 'not_equals':
-      return valueLower !== undefined && targetLower !== undefined ? valueLower !== targetLower : value !== target;
-    case 'contains':
-      return valueLower !== undefined && targetLower !== undefined ? valueLower.includes(targetLower) : false;
-    case 'not_contains':
-      return valueLower !== undefined && targetLower !== undefined ? !valueLower.includes(targetLower) : false;
-    case 'starts_with':
-      return valueLower !== undefined && targetLower !== undefined ? valueLower.startsWith(targetLower) : false;
-    case 'ends_with':
-      return valueLower !== undefined && targetLower !== undefined ? valueLower.endsWith(targetLower) : false;
-    case 'greater_than': {
-      const vn = toNumber(value);
-      const tn = toNumber(target);
-      return vn !== undefined && tn !== undefined && vn > tn;
-    }
-    case 'less_than': {
-      const vn = toNumber(value);
-      const tn = toNumber(target);
-      return vn !== undefined && tn !== undefined && vn < tn;
-    }
-    case 'greater_than_or_equal': {
-      const vn = toNumber(value);
-      const tn = toNumber(target);
-      return vn !== undefined && tn !== undefined && vn >= tn;
-    }
-    case 'less_than_or_equal': {
-      const vn = toNumber(value);
-      const tn = toNumber(target);
-      return vn !== undefined && tn !== undefined && vn <= tn;
-    }
-    case 'between': {
-      const range = Array.isArray(target) ? target : String(target ?? '').split(',');
-      if (range.length < 2) return false;
-      const [min, max] = range.map(toNumber);
-      const vn = toNumber(value);
-      return vn !== undefined && min !== undefined && max !== undefined && vn >= min && vn <= max;
-    }
-    case 'is_empty':
-      return value === undefined || value === null || (typeof value === 'string' && value.trim().length === 0);
-    case 'is_not_empty':
-      return !(value === undefined || value === null || (typeof value === 'string' && value.trim().length === 0));
-    case 'is_true':
-      return value === true || value === 'true' || value === 1;
-    case 'is_false':
-      return value === false || value === 'false' || value === 0 || value === undefined || value === null;
-    case 'in_last_days': {
-      const days = toNumber(target);
-      if (days === undefined) return false;
-      const since = Date.now() - days * 86400000;
-      const vt = toTimestamp(value);
-      return typeof since === 'number' && vt !== undefined && vt >= since;
-    }
-    case 'in_last_weeks': {
-      const weeks = toNumber(target);
-      if (weeks === undefined) return false;
-      const since = Date.now() - weeks * 7 * 86400000;
-      const vt = toTimestamp(value);
-      return vt !== undefined && vt >= since;
-    }
-    case 'in_last_months': {
-      const months = toNumber(target);
-      if (months === undefined) return false;
-      const since = Date.now() - months * 30 * 86400000;
-      const vt = toTimestamp(value);
-      return vt !== undefined && vt >= since;
-    }
-    case 'before_date':
-      return (toTimestamp(value) ?? Number.POSITIVE_INFINITY) < (toTimestamp(target) ?? Number.NEGATIVE_INFINITY);
-    case 'after_date':
-      return (toTimestamp(value) ?? Number.NEGATIVE_INFINITY) > (toTimestamp(target) ?? Number.POSITIVE_INFINITY);
-    case 'in': {
-      const list = Array.isArray(target) ? target : String(target ?? '').split(',').map(s => s.trim());
-      const v = normalizeString(value) ?? String(value ?? '');
-      return list.some(item => normalizeString(item) === v || String(item) === String(value));
-    }
-    case 'not_in': {
-      const list = Array.isArray(target) ? target : String(target ?? '').split(',').map(s => s.trim());
-      const v = normalizeString(value) ?? String(value ?? '');
-      return !list.some(item => normalizeString(item) === v || String(item) === String(value));
-    }
-    default:
-      return false;
-  }
-}
+export function evaluateCondition(customer: ShopifyCustomer, condition: SegmentCondition, enrichment: CustomerEnrichment = {}): boolean {
+  const { field, operator } = condition;
 
-/** Get the underlying collection for fields that support sub-filters */
-function getFieldCollection(
-  customer: ShopifyCustomer,
-  field: string,
-  enrichment?: CustomerEnrichment
-): Array<Record<string, unknown>> | null {
-  // Custom events: each occurrence's properties become a filterable record
-  if (field.startsWith('custom_event:')) {
-    const name = field.slice('custom_event:'.length);
-    const records = enrichment?.customEvents?.events?.[name];
-    if (!records) return null;
-    return records.map(r => ({ ...r.properties, timestamp: r.timestamp }));
+  // Dates: the period IS the condition.
+  if (DATE_OPERATORS.has(operator) || (operator === 'equals' && DATE_FIELDS.has(field))) {
+    const range = resolveTimeRange(dateConditionWindow(condition));
+    if (range === undefined) return false;
+    const at = toTimestamp(getFieldValue(customer, field, enrichment, false));
+    const matched = at !== undefined && (range === null || inTimeRange(at, range));
+    return operator === 'not_in_range' ? !matched : matched;
   }
 
-  switch (field) {
-    // Order-based fields return order line items
-    case 'ordered_specific_product':
-    case 'ordered_from_collection':
-    case 'ordered_product_vendor':
-    case 'ordered_product_type':
-    case 'order_discount_code':
-    // Order + fulfillment events expose the same line-item collection for sub-filtering
-    case 'event_order_created':
-    case 'event_order_paid':
-    case 'event_first_order':
-    case 'event_repeat_order':
-    case 'event_order_updated':
-    case 'event_order_cancelled':
-    case 'event_order_refunded':
-    case 'event_order_fulfilled':
-    case 'event_order_partially_fulfilled':
-    case 'event_order_shipped':
-    case 'event_out_for_delivery':
-    case 'event_order_delivered': {
-      if (!enrichment?.orders?.length) return null;
-      return enrichment.orders.flatMap(order =>
-        (order.line_items || []).map(li => ({
-          product_name: li.title || li.name || '',
-          // alias so product_event-style sub-filters also work on order line items
-          product_title: li.title || li.name || '',
-          product_tags: '',
-          vendor: (li as any).vendor || '',
-          product_price: Number(li.price || 0),
-          product_vendor: (li as any).vendor || '',
-          product_type: (li as any).product_type || '',
-          order_total: Number((order as any).total_price || 0),
-          discount_code: ((order as any).discount_codes || []).map((d: any) => d.code).join(','),
-          quantity: li.quantity || 0,
-          sku: (li as any).sku || '',
-          fulfillment_status: order.fulfillment_status || 'unfulfilled',
-          timestamp: order.created_at ? new Date(order.created_at).getTime() : 0,
-        }))
-      );
-    }
-    // Campaign-based fields return campaign log entries
-    case 'campaign_received_specific':
-    case 'campaign_opened_specific':
-    case 'campaign_clicked_specific':
-    case 'campaign_converted_specific': {
-      const logs = enrichment?.campaignLogs?.logs || [];
-      return logs.map(l => ({
-        template_name: l.templateName || '',
-        campaign_type: l.campaignType || '',
-        send_date: l.createdAt,
-        delivery_status: l.status,
-        timestamp: l.createdAt,
-      }));
-    }
-    // Journey-based fields return enrollment entries
-    case 'journey_completed_specific':
-    case 'journey_active_in':
-    case 'journey_dropped_off': {
-      const enrollments = enrichment?.journeys?.enrollments || [];
-      return enrollments.map(e => ({
-        enrollment_date: e.enrolledAt,
-        completion_date: e.completedAt,
-        current_node: e.currentNode || '',
-        journey_status: e.status,
-        timestamp: e.enrolledAt,
-      }));
-    }
-    // Flow-based fields return flow response entries
-    case 'flow_completed_specific':
-    case 'flow_started_specific':
-    case 'flow_dropout': {
-      const responses = enrichment?.flows?.responses || [];
-      return responses.map(r => ({
-        screen_id: '',
-        response_value: JSON.stringify(r.responseData),
-        completion_date: r.completedAt,
-        timestamp: r.createdAt,
-      }));
-    }
-    // Storefront product events return per-view/per-cart product records
-    case 'event_product_viewed':
-    case 'viewed_product':
-    case 'event_product_added_to_cart':
-    case 'added_product_to_cart':
-    case 'event_product_removed_from_cart':
-    // Cart & checkout events sub-filter on the items in the cart/checkout (= added-to-cart records)
-    case 'event_cart_abandoned':
-    case 'event_checkout_started':
-    case 'event_checkout_abandoned': {
-      const sf = enrichment?.storefrontEvents;
-      if (!sf) return null;
-      let records: StorefrontProductRecord[];
-      if (field === 'event_product_removed_from_cart') {
-        records = sf.removedFromCartProducts || [];
-      } else if (field === 'event_product_viewed' || field === 'viewed_product') {
-        records = sf.viewedProducts || [];
-      } else {
-        // added-to-cart, cart abandoned, checkout started/abandoned → cart items
-        records = sf.addedToCartProducts || [];
-      }
-      return records.map(r => ({
-        product_id: r.id,
-        product_title: r.title,
-        product_tags: (r.tags || []).join(','),
-        product_type: r.type,
-        vendor: r.vendor,
-        product_price: r.price,
-        timestamp: r.timestamp,
-      }));
-    }
-    // Storefront collection views return per-view collection records
-    case 'event_collection_viewed': {
-      const records = enrichment?.storefrontEvents?.viewedCollections || [];
-      return records.map(r => ({
-        collection_id: r.id,
-        collection_title: r.title,
-        timestamp: r.timestamp,
-      }));
-    }
-    // Search events sub-filter on the search term
-    case 'event_product_searched': {
-      const records = enrichment?.storefrontEvents?.searchRecords || [];
-      return records.map(r => ({
-        search_term: r.term,
-        value: r.term,
-        timestamp: r.timestamp,
-      }));
-    }
-    default:
-      return null;
-  }
-}
+  const range = resolveTimeRange(condition.timeWindow);
+  if (range === undefined) return false;
+  if (isEventField(field)) return matchesEvent(customer, condition, range, enrichment);
 
-/** Identity keys used to apply a condition's main value as a per-item filter on collections */
-const COLLECTION_IDENTITY_KEYS = [
-  'product_id', 'product_title', 'product_name',
-  'collection_id', 'collection_title',
-  'discount_code', 'template_name',
-];
-
-/** Evaluate a condition with sub-filters, time windows, and frequency qualifiers */
-function evaluateConditionWithSubFilters(
-  customer: ShopifyCustomer,
-  condition: SegmentCondition,
-  enrichment?: CustomerEnrichment
-): boolean {
-  const hasSubFilters = condition.subFilters && condition.subFilters.length > 0;
-  const hasTimeWindow = condition.timeWindow && condition.timeWindow.amount > 0;
-  const hasFrequency = condition.frequency && condition.frequency.count > 0;
-
-  // If no advanced features, use standard evaluation
-  if (!hasSubFilters && !hasTimeWindow && !hasFrequency) {
-    return evaluateCondition(customer, condition, enrichment);
-  }
-
-  // Get the collection for this field
-  const collection = getFieldCollection(customer, condition.field, enrichment);
-
-  if (!collection) {
-    // Scalar field — use standard evaluation (time window/frequency not applicable)
-    return evaluateCondition(customer, condition, enrichment);
-  }
-
-  let filtered = collection;
-
-  // Apply time window filter
-  if (hasTimeWindow && condition.timeWindow) {
-    const cutoff = Date.now() - timeWindowToMs(condition.timeWindow);
-    filtered = filtered.filter(item => {
-      const ts = toNumber(item.timestamp);
-      return ts !== undefined && ts >= cutoff;
-    });
-  }
-
-  // Apply the main condition value as a per-item filter on the collection
-  // (e.g. "Viewed Specific Product = X", "Ordered Specific Product contains X").
-  const hasMainValue =
-    condition.value !== undefined &&
-    condition.value !== '' &&
-    !(Array.isArray(condition.value) && condition.value.length === 0) &&
-    condition.operator !== 'is_true' &&
-    condition.operator !== 'is_false';
-  if (hasMainValue) {
-    const op = condition.operator || 'equals';
-    filtered = filtered.filter(item => {
-      const candidates = COLLECTION_IDENTITY_KEYS
-        .map(key => item[key])
-        .filter(v => v !== undefined && v !== null && v !== '');
-      // If the item exposes no identity key, don't exclude it on the main value.
-      if (candidates.length === 0) return true;
-      return candidates.some(c => opCompare(c as ConditionValue, op, condition.value));
-    });
-  }
-
-  // Apply sub-filters to each item
-  if (hasSubFilters && condition.subFilters) {
-    filtered = filtered.filter(item => {
-      const results = condition.subFilters!.map(sf => {
-        const itemValue = item[sf.property];
-        return opCompare(itemValue as ConditionValue, sf.operator, sf.value);
-      });
-      return condition.subFilterOperator === 'OR'
-        ? results.some(Boolean)
-        : results.every(Boolean);
-    });
-  }
-
-  // Apply frequency qualifier
-  if (hasFrequency && condition.frequency) {
-    const count = filtered.length;
-    switch (condition.frequency.type) {
-      case 'at_least': return count >= condition.frequency.count;
-      case 'at_most': return count <= condition.frequency.count;
-      case 'exactly': return count === condition.frequency.count;
-    }
-  }
-
-  // Default: match if any item passes
-  return filtered.length > 0;
-}
-
-export function evaluateCondition(customer: ShopifyCustomer, condition: SegmentCondition, enrichment?: CustomerEnrichment): boolean {
-  const value = getFieldValue(customer, condition.field, enrichment);
-  return opCompare(value, condition.operator, condition.value);
+  const list = listValues(customer, field, enrichment);
+  if (list) return compareList(field, list, operator, condition.value);
+  return compare(getFieldValue(customer, field, range ? within(enrichment, range) : enrichment, range !== null), operator, condition.value);
 }
 
 export function matchesGroups(customer: ShopifyCustomer, groups: SegmentGroup[], enrichment?: CustomerEnrichment): boolean {
-  if (!groups || groups.length === 0) return true;
-  return groups.every(group => {
-    const { conditions, groupOperator } = group;
-    if (!conditions || conditions.length === 0) return true;
-    if (groupOperator === 'OR') {
-      return conditions.some(c => evaluateConditionWithSubFilters(customer, c, enrichment));
-    }
-    return conditions.every(c => evaluateConditionWithSubFilters(customer, c, enrichment));
-  });
+  const filled = (groups ?? []).filter(group => group.conditions?.length);
+  if (!filled.length) return true;
+  const matchesGroup = (group: SegmentGroup) =>
+    group.groupOperator === 'OR'
+      ? group.conditions.some(condition => evaluateCondition(customer, condition, enrichment))
+      : group.conditions.every(condition => evaluateCondition(customer, condition, enrichment));
+  return groupsJoinWith(filled) === 'OR' ? filled.some(matchesGroup) : filled.every(matchesGroup);
 }
 
-/** Check if any condition in the groups requires order-level data */
-export function needsOrderEnrichment(groups: SegmentGroup[]): boolean {
-  const orderFields = new Set([
-    'ordered_specific_product', 'orders_in_last_x_days', 'total_items_purchased',
-    'first_order_date', 'last_order_date', 'ordered_from_collection',
-    'days_since_last_order', 'last_seen', 'churn_risk',
-    'event_order_created', 'event_order_paid', 'event_order_fulfilled',
-    'event_order_shipped', 'event_order_delivered', 'event_order_updated',
-    'event_order_cancelled', 'event_order_refunded', 'event_checkout_started',
-    'event_first_order', 'event_repeat_order', 'event_order_partially_fulfilled',
-    'event_out_for_delivery', 'event_cart_abandoned',
-    // Advanced order fields
-    'ordered_product_vendor', 'ordered_product_type', 'order_discount_code',
-    'order_shipping_method', 'order_payment_method', 'order_fulfillment_status',
-    'order_financial_status', 'clv_tier', 'repeat_product_buyer', 'order_currency',
-  ]);
-  return (groups || []).some(g =>
-    (g.conditions || []).some(c => orderFields.has(c.field))
-  );
+/** Groups are joined with AND unless the builder was switched to OR. */
+export const groupsJoinWith = (groups: Array<{ joinOperator?: string }>): 'AND' | 'OR' =>
+  groups.length > 1 && groups[1].joinOperator === 'OR' ? 'OR' : 'AND';
+
+const isFilled = ({ operator, value }: { operator: string; value?: unknown }): boolean =>
+  operator === 'between' ? Array.isArray(value) && value.length === 2 && value.every(hasValue) : hasValue(value);
+
+/** What is still missing before these conditions can be used, or null when they are complete. */
+export function incompleteCondition(groups: SegmentGroup[]): string | null {
+  for (const condition of (groups ?? []).flatMap(group => group.conditions ?? [])) {
+    if (!condition.field || !condition.operator) return 'Choose a condition.';
+    const dates = DATE_OPERATORS.has(condition.operator) ? dateConditionWindow(condition) : condition.timeWindow;
+    if (resolveTimeRange(dates) === undefined) return 'Choose the dates for every condition.';
+    if ((condition.operator === 'in_range' || condition.operator === 'not_in_range') && !isTimeWindowSet(dates)) return 'Choose the dates for every condition.';
+    const optional = NO_VALUE.has(condition.operator) || DATE_OPERATORS.has(condition.operator);
+    if (!optional && !isFilled(condition)) return 'Fill in the value of every condition.';
+    if ((condition.subFilters ?? []).some(filter => !NO_VALUE.has(filter.operator) && !isFilled(filter))) return 'Fill in or remove every “where” filter.';
+  }
+  return null;
 }
 
-/** Check if any condition requires CampaignLog engagement data */
-export function needsEngagementEnrichment(groups: SegmentGroup[]): boolean {
-  const fields = new Set([
-    'whatsapp_messages_received', 'whatsapp_messages_opened', 'whatsapp_messages_clicked',
-    'last_message_sent', 'campaign_opens', 'campaign_clicks',
-    'engaged_campaign_id', 'received_template', 'last_seen',
-    // Campaign performance fields
-    'campaign_received_specific', 'campaign_opened_specific', 'campaign_clicked_specific',
-    'campaign_converted_specific', 'campaign_total_received', 'campaign_never_received',
-    'campaign_last_received_date', 'campaign_delivery_rate', 'campaign_read_rate',
-    'campaign_last_converted_at',
-  ]);
-  return (groups || []).some(g =>
-    (g.conditions || []).some(c => fields.has(c.field))
-  );
+// ─── Which data the conditions need ─────────────────────────────────────────
+
+export interface DataNeeds {
+  orders: boolean;
+  carts: boolean;
+  products: boolean;
+  collections: string[];
+  campaigns: boolean;
+  rfm: boolean;
+  storefront: boolean;
+  customEvents: string[];
+  journeys: boolean;
+  flows: boolean;
+  chat: boolean;
+  segments: string[];
 }
 
-/** Check if any condition requires abandoned checkout data */
-export function needsAbandonedCheckoutEnrichment(groups: SegmentGroup[]): boolean {
-  const fields = new Set([
-    'cart_abandonment_count', 'last_abandoned_cart_date',
-    'event_checkout_started', 'event_checkout_abandoned', 'event_cart_abandoned',
-  ]);
-  return (groups || []).some(g =>
-    (g.conditions || []).some(c => fields.has(c.field))
-  );
-}
+const ORDER_FIELDS = new Set([
+  'first_order_date', 'last_order_date', 'days_since_last_order', 'orders_in_last_x_days', 'total_items_purchased',
+  'ordered_specific_product', 'ordered_from_collection', 'ordered_product_vendor', 'ordered_product_type',
+  'order_discount_code', 'order_shipping_method', 'order_payment_method', 'order_fulfillment_status',
+  'order_financial_status', 'order_currency', 'repeat_product_buyer', 'last_seen', 'churn_risk',
+  'rfm_recency_score', 'event_checkout_started', 'event_cart_abandoned', 'event_abandoned_not_ordered',
+  'event_first_order', 'event_repeat_order', 'event_out_for_delivery',
+]);
+const PERIOD_TOTALS = new Set(['total_orders', 'total_spent', 'average_order_value', 'never_ordered', 'clv_tier']);
+const CART_FIELDS = new Set([
+  'cart_abandonment_count', 'last_abandoned_cart_date', 'event_checkout_abandoned', 'event_checkout_started',
+  'event_cart_abandoned', 'event_abandoned_not_ordered',
+]);
+const STOREFRONT_FIELDS = new Set([
+  'event_product_viewed', 'viewed_product', 'event_product_added_to_cart', 'added_product_to_cart',
+  'event_product_removed_from_cart', 'event_collection_viewed', 'event_product_searched', 'event_active_on_site', 'event_cart_abandoned',
+]);
 
-/** Check if any condition requires RFM scoring */
-export function needsRFMEnrichment(groups: SegmentGroup[]): boolean {
-  const fields = new Set([
-    'rfm_recency_score', 'rfm_frequency_score', 'rfm_monetary_score',
-  ]);
-  return (groups || []).some(g =>
-    (g.conditions || []).some(c => fields.has(c.field))
-  );
-}
-
-/** Check if any condition requires storefront event tracking data */
-export function needsStorefrontEnrichment(groups: SegmentGroup[]): boolean {
-  const fields = new Set([
-    'event_product_viewed', 'viewed_product',
-    'event_product_added_to_cart', 'added_product_to_cart',
-    'event_collection_viewed',
-    'event_active_on_site', 'event_product_searched',
-    'event_product_removed_from_cart', 'event_cart_abandoned',
-    'event_checkout_started', 'event_checkout_abandoned',
-  ]);
-  return (groups || []).some(g =>
-    (g.conditions || []).some(c => fields.has(c.field))
-  );
-}
-
-/** Check if any condition references a custom event (`custom_event:<name>`) */
-export function needsCustomEventEnrichment(groups: SegmentGroup[]): boolean {
-  return (groups || []).some(g =>
-    (g.conditions || []).some(c => typeof c.field === 'string' && c.field.startsWith('custom_event:'))
-  );
-}
-
-/** Check if any condition requires journey enrollment data */
-export function needsJourneyEnrichment(groups: SegmentGroup[]): boolean {
-  const fields = new Set([
-    'journey_completed_specific', 'journey_active_in', 'journey_dropped_off',
-    'journey_enrollment_count', 'journey_completion_rate', 'journey_enrolled_date',
-    'journey_never_enrolled', 'journey_current_node',
-  ]);
-  return (groups || []).some(g =>
-    (g.conditions || []).some(c => fields.has(c.field))
-  );
-}
-
-/** Check if any condition requires WhatsApp flow response data */
-export function needsFlowEnrichment(groups: SegmentGroup[]): boolean {
-  const fields = new Set([
-    'flow_completed_specific', 'flow_started_specific', 'flow_dropout',
-    'flow_response_value', 'flow_total_completed', 'flow_last_interaction',
-  ]);
-  return (groups || []).some(g =>
-    (g.conditions || []).some(c => fields.has(c.field))
-  );
-}
-
-/** Check if any condition requires conversation/chat data */
-export function needsConversationEnrichment(groups: SegmentGroup[]): boolean {
-  const fields = new Set([
-    'wa_last_message_status', 'wa_conversation_state', 'wa_reply_rate',
-    'wa_avg_response_time', 'wa_has_active_conversation', 'wa_message_frequency',
-    'wa_last_inbound_message', 'wa_last_outbound_message', 'wa_total_conversations',
-    'chat_has_open_conversation', 'chat_assigned_to_agent', 'chat_conversation_count',
-    'chat_avg_resolution_time', 'chat_last_conversation_date', 'chat_unread_count',
-    'chat_last_closed_date',
-  ]);
-  return (groups || []).some(g =>
-    (g.conditions || []).some(c => fields.has(c.field))
-  );
-}
-
-/** Check if any condition requires contact enrichment data */
-export function needsContactEnrichment(groups: SegmentGroup[]): boolean {
-  const fields = new Set([
-    'wa_opted_in', 'wa_opt_in_date', 'wa_contact_source',
-    'contact_created_date', 'contact_custom_field', 'contact_has_email',
-    'contact_has_shopify_link', 'contact_tags', 'contact_has_phone',
-  ]);
-  return (groups || []).some(g =>
-    (g.conditions || []).some(c => fields.has(c.field) || (typeof c.field === 'string' && c.field.startsWith('contact_field:')))
-  );
+export function dataNeeds(groups: SegmentGroup[]): DataNeeds {
+  const conditions = (groups ?? []).flatMap(group => group.conditions ?? []);
+  const some = (test: (field: string, condition: SegmentCondition) => boolean) => conditions.some(condition => test(String(condition.field), condition));
+  const orders = some((field, condition) =>
+    ORDER_FIELDS.has(field) || field.startsWith('event_order_') || (PERIOD_TOTALS.has(field) && isTimeWindowSet(condition.timeWindow)));
+  return {
+    orders,
+    carts: some(field => CART_FIELDS.has(field)),
+    products: some((field, condition) => field === 'ordered_product_type'
+      || (condition.subFilters ?? []).some(filter => filter.property === 'product_type' || filter.property === 'product_tags'
+        || (STOREFRONT_FIELDS.has(field) && ['vendor', 'product_vendor', 'product_price', 'product_title', 'product_name'].includes(filter.property)))
+      || field === 'viewed_product' || field === 'added_product_to_cart'),
+    collections: [...new Set(conditions.flatMap(condition => [
+      ...(condition.field === 'ordered_from_collection' ? splitList(condition.value) : []),
+      ...(condition.subFilters ?? []).filter(filter => filter.property === 'collection_id').flatMap(filter => splitList(filter.value)),
+    ]))],
+    campaigns: some(field => field.startsWith('campaign_') || field.startsWith('whatsapp_messages_') || ['last_message_sent', 'engaged_campaign_id', 'received_template', 'last_seen'].includes(field)),
+    rfm: some(field => field.startsWith('rfm_')),
+    storefront: some(field => STOREFRONT_FIELDS.has(field)),
+    customEvents: [...new Set(conditions.filter(condition => String(condition.field).startsWith('custom_event:')).map(condition => String(condition.field).slice('custom_event:'.length)))],
+    journeys: some(field => field.startsWith('journey_') || field === 'in_journey'),
+    flows: some(field => field.startsWith('flow_')),
+    chat: some(field => field.startsWith('chat_') || field === 'campaign_replied_specific' || field === 'last_seen'
+      || (field.startsWith('wa_') && !['wa_opted_in', 'wa_opt_in_status', 'wa_opt_in_date', 'wa_contact_source'].includes(field))),
+    segments: [...new Set(conditions.filter(condition => condition.field === 'in_segment').flatMap(condition => splitList(condition.value)))],
+  };
 }

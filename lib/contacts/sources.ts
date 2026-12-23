@@ -14,7 +14,8 @@ export interface ContactSourceLabel {
   label: string;
 }
 
-const LABELS: Record<string, string> = {
+/** Stored source codes and their names. */
+export const LABELS: Record<string, string> = {
   SHOPIFY: 'Shopify',
   CSV_IMPORT: 'CSV Import',
   MANUAL: 'Manual',

@@ -8,13 +8,14 @@
 ## TL;DR mental model
 
 - A **Segment** = a name + `filters` JSON on the `Segment` Prisma row. `filters.conditionGroups`
-  is the real definition: `[{ id, groupOperator: 'AND'|'OR', conditions: [...] }]`.
+  is the real definition: `[{ id, groupOperator: 'AND'|'OR', joinOperator?, conditions: [...] }]`. Groups join with AND unless `groups[1].joinOperator` is `'OR'`.
 - A **condition** = `{ field, operator, value, subFilters?, subFilterOperator?, timeWindow?, frequency? }`.
 - The **audience** a segment resolves over is **Contacts ⋃ Shopify customers, deduplicated** —
   NOT just the Shopify customer list. This is the most important thing to understand (see below).
-- One engine — `calculateSegmentStats()` in `lib/utils/segment-stats.ts` — resolves a segment to
-  its matching people. The list, detail, analytics, customers tab, campaign send/reach, and
-  journey entry **all** go through it (directly or via `lib/segments/resolve-customers.ts`).
+- One matcher — `matchPeople()` in `lib/utils/segment-stats.ts`. `calculateSegmentStats()` wraps it
+  for the segment pages, `customerInSegment()` for journeys, and `resolveCampaignAudience()`
+  (`lib/campaigns/resolve-audience.ts`) for campaigns.
+- **A load that fails is an error, never a smaller count.** Campaigns are sent to these lists.
 
 ## Audience model (READ THIS)
 
@@ -22,20 +23,35 @@ The store's messageable audience is **Contacts** (`prisma.contact`), which inclu
 webhooks / other sources that are **not** Shopify customers (`shopifyCustomerId: null`).
 Custom/storefront events are keyed to `Contact.id` for those people.
 
-`buildAudience(storeId, client, { needShopify })` in `segment-stats.ts`:
-1. Optionally fetches Shopify customers (only when `needShopify`).
-2. Loads all Contacts.
-3. **Merges/dedupes** into one person list, identity priority: `shopifyCustomerId` → `email` → `phone`.
-   - Each person is `ShopifyCustomer`-shaped (so the evaluator is unchanged) with
-     `id = shopifyCustomerId || contactId` and an internal `__eventKeys = [shopifyId, contactId]`.
-   - Order fields come from the Shopify side; name/phone/tags fall back to the Contact side.
-4. Enrichment maps (custom events, storefront, campaign logs, journeys, flows, conversations)
-   are looked up by **all** `__eventKeys`, so events keyed by either id attach to the merged person.
+`loadPeople(storeId, client, { needShopify })` in `lib/segments/data.ts`:
+1. Downloads Shopify customers when needed (shared for 2 minutes; `fresh` shares only the last 15 s).
+2. Loads all Contacts and merges them (`mergePeople`): Shopify id → phone → email. **Two different
+   numbers stay two people**, even when a family shares an email.
+3. Each person keeps every id in `__eventKeys`, and `__contact` has the contact's own details.
 
-`needsShopifyCustomers(conditionGroups)`: if **every** condition field is contact/custom-event/
-engagement based (`custom_event:*`, `contact_*`, `wa_*`, `chat_*`, `campaign_*`, `journey_*`,
-`flow_*`, storefront events), the Shopify fetch is **skipped entirely** → instant, no rate-limit.
-Mixed/order/attribute segments fetch Shopify gracefully.
+Records (orders, carts, messages, events) are indexed by any id (`personKeys`), so they attach to
+the merged person. **Orders are matched by Shopify customer id**: this store's orders have no email.
+Abandoned checkouts are Shiprocket's `abandoned_cart` events plus Shopify checkouts.
+
+`needsShopifyCustomers(groups)`: contact/custom-event/engagement conditions skip the Shopify fetch.
+
+## Conditions
+
+- Event fields (`isEventField`, table `EVENT_FIELDS`) use `is_true` / `is_false` = **Did / Did not**,
+  plus `subFilters` (where), `frequency` (count) and `timeWindow` (when). *Did not* is the exact
+  opposite of *Did*. Orders are counted as orders, not products.
+- Time ranges live in `lib/segments/time-range.ts` (India time); date fields use `in_range` /
+  `not_in_range`. Older operators such as `in_last_days` and `contains` still work.
+- `incompleteCondition()` refuses blank values and filters. Never skip one: it widens the audience.
+- Pickers get the store's own tags, sources and places from `GET /api/segments/options`.
+
+## Campaign audiences
+
+`Campaign.audience` (`lib/campaigns/audience-definition.ts`) = include (segments, conditions, pasted
+numbers; any/all), exclude, `limit` + `seed`, `notInCampaignIds`. `null` = an older campaign: people
+in **all** of `segmentIds`. The count, the people list and the worker all use
+`resolveCampaignAudience()`; exclusions also match by phone number, and anything that can't be
+worked out stops the send. "Send to the rest" is `POST /api/campaigns/[id]/duplicate` with `{ rest: true }`.
 
 ## Custom events (webhook / external data) — how they resolve
 
@@ -49,7 +65,7 @@ Mixed/order/attribute segments fetch Shopify gracefully.
 - `SegmentFieldsProvider` (`components/segments/segment-fields-context.tsx`) fetches
   `/api/settings/custom-events` and merges them into the picker so the **Custom Events tab** shows
   (only when the store has definitions). Their properties become sub-filters.
-- `fetchCustomEventEnrichment(storeId, eventNames)` queries
+- `loadCustomEvents(storeId, eventNames)` queries
   `storefront_events WHERE eventType IN (<name>, custom:<name>)`, keyed by `customerId`, indexed by
   the bare name. The evaluator handles `custom_event:<name>` (triggered? + property sub-filters +
   time window + frequency).
@@ -58,12 +74,15 @@ Mixed/order/attribute segments fetch Shopify gracefully.
 
 | File | Role |
 |------|------|
-| `lib/utils/segment-stats.ts` | THE engine: `calculateSegmentStats`, `buildAudience`, all `fetch*Enrichment`, `needs*` gates |
-| `lib/segments/evaluator.ts` | `matchesGroups` / `getFieldValue` / `getFieldCollection`; per-field logic + enrichment types |
-| `lib/segments/resolve-customers.ts` | `resolveSegmentCustomers` (campaigns) + `customerInSegment` (journeys) — wrap the engine |
+| `lib/utils/segment-stats.ts` | THE engine: `matchPeople`, `matchSegment`, `calculateSegmentStats` |
+| `lib/segments/data.ts` | Loads people and everything conditions are checked against |
+| `lib/segments/describe.ts` | Conditions in plain words |
+| `lib/segments/evaluator.ts` | `matchesGroups`, `EVENT_FIELDS`, `getFieldValue`, `dataNeeds`, `incompleteCondition` |
+| `lib/segments/resolve-customers.ts` | `customerInSegment` (journeys) |
 | `lib/constants/segment-fields.ts` | All `SEGMENT_FIELD_OPTIONS` (incl. the full Shopify Events list), operators, custom-event field gen |
 | `lib/constants/sub-filter-properties.ts` | Sub-filter categories + `FIELD_TO_SUBFILTER_CATEGORY` mapping |
 | `components/segments/SegmentBuilder.tsx` | The builder UI (unified "Add Condition", live preview, save) |
+| `components/segments/ConditionGroupsEditor.tsx` | Groups of conditions, shared by segments and campaigns |
 | `components/segments/ConditionRow.tsx` / `FieldSelect.tsx` / `SubFilterRow.tsx` | Condition row + field picker + property filters |
 | `components/segments/segment-fields-context.tsx` | Provider that injects custom-event fields into the picker |
 | `app/api/segments/route.ts` | List (GET, fast/stored by default) + create (POST) |
@@ -79,19 +98,18 @@ Mixed/order/attribute segments fetch Shopify gracefully.
 2. **Shopify client has a hard 15s timeout + 429 retry/backoff (3×) + `fetchAll` cap (100 pages /
    60s).** Without these, a stalled/rate-limited shop hangs the request forever (this caused the
    "edit page stuck on Loading" bug).
-3. **`calculateSegmentStats` never throws on Shopify failure** — it degrades to Contacts-only and
-   sets `stats.error` only when an order/RFM field is actually used.
+3. **`calculateSegmentStats` returns `error` with 0 people when data can't be loaded.** Show the
+   error; never show, save or send to that 0. Errors are not cached.
 4. **Save (`POST /api/segments`) computes stats fire-and-forget** — it returns 201 immediately so
    saving never blocks on Shopify.
-5. **Event-rule path was removed.** Segments are conditions only. Old `eventRules` in `filters`
-   are ignored. Don't reintroduce a parallel input.
+5. **Event-rule path was removed.** A segment that still has `eventRules` is refused
+   (`hasUnsupportedRules`), because ignoring them would match everyone.
 6. **Sub-filters render off `FIELD_TO_SUBFILTER_CATEGORY`.** A field only shows the "filters" badge
    + a relevant property panel if it has `supportsSubFilters: true` AND a category mapping.
 
 ## Downstream consumers
 
-- **Campaigns:** `resolveSegmentCustomers({ client, storeId, segmentIds })` (intersection of
-  segments) → recipients. Reach estimate uses the same, so estimate == preview == actual send.
+- **Campaigns:** see "Campaign audiences" above.
 - **Journeys:** "customer in segment X" entry is gated by `customerInSegment(customer, segmentId)`
   in `lib/journey-engine/trigger-matcher.ts` (single-customer check through the engine).
 
@@ -99,10 +117,8 @@ Mixed/order/attribute segments fetch Shopify gracefully.
 
 1. Add to `SEGMENT_FIELD_OPTIONS` in `segment-fields.ts` (right `group`, `type`, status flags,
    `supportsSubFilters/TimeWindow/Frequency`).
-2. Add a `getFieldValue` case in `evaluator.ts` (derive from enrichment; return `false` for
-   not-yet-available, never `undefined` silent-mismatch).
-3. If it needs data, add/extend a `fetch*Enrichment` + the matching `needs*` gate in
-   `segment-stats.ts`, and assemble it in the per-person enrichment block (use `__eventKeys`).
+2. In `evaluator.ts`, add an `EVENT_FIELDS` entry (something people do) or a `getFieldValue` case.
+3. If it needs new data, add a loader in `data.ts`, a flag in `dataNeeds`, and load it in `matchPeople`.
 4. For sub-filters, map it in `FIELD_TO_SUBFILTER_CATEGORY` and add properties if a new category.
 
 ## Data / environment notes
@@ -131,3 +147,6 @@ Mixed/order/attribute segments fetch Shopify gracefully.
   (deduped); custom-event enrichment matches raw names; analytics/customers routes read from the
   engine; skip Shopify for contact/custom-event segments; 429 retry/backoff. This is what made the
   `hiu` (custom event) segment finally show its 69 contacts instead of 0.
+- **Part 5 — Correct matching + campaign audiences:** orders by customer id, working time ranges,
+  "Did not", real tag/source pickers, and WhatsApp/campaign/journey/chat conditions (their queries
+  used table names that don't exist, so they matched nobody). Campaigns got their own audience.

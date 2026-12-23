@@ -16,7 +16,8 @@ import {
   transformCampaignToDb,
 } from '@/lib/utils/db-transformers';
 import { getShopifyClientAsync } from '@/lib/shopify/api-helper';
-import { resolveSegmentCustomers } from '@/lib/segments/resolve-customers';
+import { audienceOf, audienceProblem } from '@/lib/campaigns/audience-definition';
+import { resolveCampaignAudience } from '@/lib/campaigns/resolve-audience';
 import {
   filterByStoreId,
   ensureStoreId,
@@ -34,6 +35,7 @@ interface CampaignCreatePayload {
   description?: string;
   type?: CampaignType;
   segmentIds?: string[];
+  audience?: unknown;
   estimatedReach?: number;
   messageContent?: CampaignMessageContent;
   scheduleType?: 'IMMEDIATE' | 'SCHEDULED' | 'RECURRING';
@@ -103,34 +105,6 @@ const normaliseMessageContent = (
 
 const generateCampaignId = (): string =>
   `camp_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
-
-const calculateEstimatedReach = async (
-  request: NextRequest,
-  segmentIds: string[] | undefined,
-  fallback: number,
-): Promise<number> => {
-  if (!segmentIds || segmentIds.length === 0) return fallback;
-
-  try {
-    const client = await getShopifyClientAsync(request);
-    const storeId = (await getCurrentStoreId(request)) || undefined;
-
-    // Enrichment-correct resolution — must match the preview count and the actual send.
-    const matchingCustomers = await resolveSegmentCustomers({
-      client,
-      storeId,
-      segmentIds,
-    });
-
-    return matchingCustomers.length || fallback;
-  } catch (error) {
-    console.error(
-      '[API] Error calculating estimatedReach from Shopify:',
-      error,
-    );
-    return fallback;
-  }
-};
 
 export async function GET(request: NextRequest) {
   try {
@@ -257,12 +231,10 @@ export async function POST(request: NextRequest) {
     const repeated = await alreadyLaunched();
     if (repeated) return repeated;
 
-    // The wizard already counted the audience, and the send recounts it; don't make the user wait for a third.
-    const estimatedReach = data.estimatedReach && data.estimatedReach > 0 ? data.estimatedReach : await calculateEstimatedReach(
-      request,
-      data.segmentIds,
-      data.estimatedReach ?? 0,
-    );
+    let audience;
+    try { audience = audienceOf(data); }
+    catch (error) { return NextResponse.json({ success: false, error: getErrorMessage(error) }, { status: 422 }); }
+    const segmentIds = audience.include.segmentIds;
 
     const scheduleType = data.scheduleType ?? 'IMMEDIATE';
     // An explicit DRAFT (Save as Draft) always wins over the schedule-derived status.
@@ -276,11 +248,19 @@ export async function POST(request: NextRequest) {
         : 'DRAFT';
 
     if (status !== 'DRAFT') {
-      if (!data.segmentIds?.length) return NextResponse.json({ success: false, error: 'Select at least one segment before launching.' }, { status: 422 });
+      const problem = audienceProblem(audience);
+      if (problem) return NextResponse.json({ success: false, error: problem }, { status: 422 });
       try { await prepareTemplate(storeId, campaignTemplateInput({ ...data, messageTemplate: data.messageContent }), {}, true); }
       catch (error) { const issues = errorIssues(error); return NextResponse.json({ success: false, error: issues[0].message, issues }, { status: 422 }); }
     }
     const userId = userContext.userId || 'user_1';
+
+    // The wizard already counted the audience, and the send counts it again. Drafts don't need a number.
+    let estimatedReach = Math.max(0, Number(data.estimatedReach) || 0);
+    if (!estimatedReach && status !== 'DRAFT') {
+      try { estimatedReach = (await resolveCampaignAudience({ client: await getShopifyClientAsync(request), storeId, audience })).recipients.length; }
+      catch (error) { const issues = errorIssues(error); return NextResponse.json({ success: false, error: issues[0].message, issues }, { status: 422 }); }
+    }
 
     const messageContent = normaliseMessageContent(
       data.messageContent,
@@ -315,10 +295,9 @@ export async function POST(request: NextRequest) {
             ? 'SCHEDULED'
             : 'DRAFT',
         segmentId:
-          data.segmentIds && data.segmentIds.length > 0
-            ? data.segmentIds[0]
-            : null,
-        segmentIds: data.segmentIds ?? [],
+          segmentIds[0] ?? null,
+        segmentIds,
+        audience: data.audience ? (JSON.parse(JSON.stringify(audience)) as Prisma.InputJsonValue) : undefined,
         messageTemplate,
         scheduleType:
           scheduleType === 'IMMEDIATE'

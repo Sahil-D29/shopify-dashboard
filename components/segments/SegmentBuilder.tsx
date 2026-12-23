@@ -1,28 +1,22 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import ConditionRow, { ConditionValue } from './ConditionRow';
+import type { ConditionValue } from './ConditionRow';
+import { ConditionGroupsEditor, createEmptyGroup, hasConditions as anyConditions, missingIn, type Group } from './ConditionGroupsEditor';
+import { SegmentOptionsProvider } from './segment-options-context';
+import { useTenant } from '@/lib/tenant/tenant-context';
 import { ConditionSummary } from './ConditionSummary';
 import { SegmentFieldsProvider } from './segment-fields-context';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent } from '@/components/ui/card';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import {
-  Plus, Save, ChevronDown, ChevronRight, Trash2,
-  Users, TrendingUp, Loader2, User,
-} from 'lucide-react';
+import { Save, Users, TrendingUp, Loader2, User } from 'lucide-react';
 import type { CustomerSegment } from '@/lib/types/segment';
-
-export type Group = {
-  id: string;
-  groupOperator: 'AND' | 'OR';
-  conditions: ConditionValue[];
-};
 
 type GroupInput = {
   id: string;
   groupOperator: 'AND' | 'OR';
+  joinOperator?: 'AND' | 'OR';
   conditions: ConditionValue[];
 };
 
@@ -36,38 +30,18 @@ type PreviewData = {
   sampleCustomers?: Array<{ name?: string; email?: string; phone?: string }>;
 };
 
-const createEmptyGroup = (): Group => ({
-  id: crypto.randomUUID(),
-  groupOperator: 'AND',
-  conditions: [],
-});
-
 const normalizeGroups = (groups: GroupInput[] | undefined): Group[] =>
   groups && groups.length > 0
     ? groups.map(group => ({
         id: group.id,
         groupOperator: group.groupOperator,
+        joinOperator: group.joinOperator,
         conditions: group.conditions.map(condition => ({
           ...condition,
           value: condition.value ?? '',
         })),
       }))
     : [createEmptyGroup()];
-
-// Operators that don't require a value to be meaningful
-const NO_VALUE_OPERATORS = new Set([
-  'is_empty', 'is_not_empty', 'is_true', 'is_false',
-]);
-
-/** A condition counts toward the live preview only once it has a usable value. */
-const isConditionReady = (c: ConditionValue): boolean => {
-  if (NO_VALUE_OPERATORS.has(c.operator)) return true;
-  const v = c.value;
-  if (v === undefined || v === null) return false;
-  if (typeof v === 'string') return v.trim().length > 0;
-  if (Array.isArray(v)) return v.length > 0;
-  return true; // numbers, etc.
-};
 
 export default function SegmentBuilder({
   initialName = '',
@@ -88,7 +62,9 @@ export default function SegmentBuilder({
   const [previewData, setPreviewData] = useState<PreviewData | null>(null);
   const [isPreviewing, setIsPreviewing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const { currentStore } = useTenant();
+  const storeId = currentStore?.id;
 
   useEffect(() => {
     setName(initialName);
@@ -96,24 +72,15 @@ export default function SegmentBuilder({
     setGroups(normalizeGroups(initialGroups));
   }, [initialName, initialDescription, initialGroups]);
 
-  // Only groups/conditions that are actually ready drive the preview.
-  const readyGroups = useMemo(
-    () =>
-      groups
-        .map(g => ({ ...g, conditions: g.conditions.filter(isConditionReady) }))
-        .filter(g => g.conditions.length > 0),
-    [groups],
-  );
-
-  const hasConditions = useMemo(
-    () => readyGroups.length > 0,
-    [readyGroups],
-  );
+  // An unfinished condition is never counted: leaving it out would show a wrong number.
+  const missing = useMemo(() => missingIn(groups), [groups]);
+  const hasConditions = anyConditions(groups) && !missing;
 
   // Live preview with debounce
   useEffect(() => {
     if (!hasConditions) {
       setPreviewData(null);
+      setIsPreviewing(false);
       return;
     }
 
@@ -123,10 +90,8 @@ export default function SegmentBuilder({
       try {
         const res = await fetch('/api/segments/preview', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            conditionGroups: readyGroups,
-          }),
+          headers: { 'Content-Type': 'application/json', ...(storeId ? { 'x-store-id': storeId } : {}) },
+          body: JSON.stringify({ conditionGroups: groups }),
           signal: controller.signal,
         });
         if (!res.ok) throw new Error('Failed to preview segment');
@@ -135,7 +100,7 @@ export default function SegmentBuilder({
       } catch (error) {
         if (controller.signal.aborted) return;
         console.error('[SegmentBuilder] Preview error:', error);
-        setPreviewData(null);
+        setPreviewData({ error: 'The count could not be loaded. Change a condition to try again.' });
       } finally {
         if (!controller.signal.aborted) {
           setIsPreviewing(false);
@@ -147,65 +112,12 @@ export default function SegmentBuilder({
       controller.abort();
       clearTimeout(timer);
     };
-  }, [readyGroups, hasConditions]);
-
-  // Group actions
-  const addGroup = () => setGroups(gs => [...gs, createEmptyGroup()]);
-  const removeGroup = (groupId: string) => {
-    if (groups.length <= 1) return;
-    setGroups(gs => gs.filter(g => g.id !== groupId));
-  };
-  const setGroupOp = (groupId: string, op: 'AND' | 'OR') =>
-    setGroups(gs => gs.map(g => (g.id === groupId ? { ...g, groupOperator: op } : g)));
-  const toggleGroupCollapse = (groupId: string) => {
-    setCollapsedGroups(prev => {
-      const next = new Set(prev);
-      if (next.has(groupId)) next.delete(groupId);
-      else next.add(groupId);
-      return next;
-    });
-  };
-
-  // Condition actions
-  const addCondition = (groupId: string) =>
-    setGroups(gs =>
-      gs.map(g =>
-        g.id === groupId
-          ? {
-              ...g,
-              conditions: [
-                ...g.conditions,
-                {
-                  id: crypto.randomUUID(),
-                  field: 'customer_name',
-                  operator: 'contains',
-                  value: '',
-                },
-              ],
-            }
-          : g,
-      ),
-    );
-  const updateCondition = (groupId: string, condId: string, next: ConditionValue) =>
-    setGroups(gs =>
-      gs.map(g =>
-        g.id === groupId
-          ? { ...g, conditions: g.conditions.map(c => (c.id === condId ? next : c)) }
-          : g,
-      ),
-    );
-  const removeCondition = (groupId: string, condId: string) =>
-    setGroups(gs =>
-      gs.map(g =>
-        g.id === groupId
-          ? { ...g, conditions: g.conditions.filter(c => c.id !== condId) }
-          : g,
-      ),
-    );
+  }, [groups, hasConditions, storeId]);
 
   // Save
   const doSave = async () => {
     setIsSaving(true);
+    setSaveError(null);
     try {
       const body = {
         name,
@@ -214,7 +126,7 @@ export default function SegmentBuilder({
       };
       const res = await fetch(segmentId ? `/api/segments/${segmentId}` : '/api/segments', {
         method: segmentId ? 'PUT' : 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(storeId ? { 'x-store-id': storeId } : {}) },
         body: JSON.stringify(body),
       });
       if (!res.ok) {
@@ -228,6 +140,8 @@ export default function SegmentBuilder({
       } else if (savedPayload) {
         onSaved?.(savedPayload as CustomerSegment);
       }
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : 'Failed to save segment');
     } finally {
       setIsSaving(false);
     }
@@ -237,6 +151,7 @@ export default function SegmentBuilder({
 
   return (
     <SegmentFieldsProvider>
+    <SegmentOptionsProvider>
     <div className="flex flex-col lg:flex-row gap-6 lg:items-start">
       {/* ─── Left Column: Builder ─── */}
       <div className="w-full lg:flex-1 min-w-0 space-y-5">
@@ -270,124 +185,7 @@ export default function SegmentBuilder({
         {/* Condition Summary */}
         {hasConditions && <ConditionSummary groups={groups} />}
 
-        {/* Unified Filter Builder */}
-        <div className="space-y-4">
-          {groups.map((group, groupIndex) => {
-            const isCollapsed = collapsedGroups.has(group.id);
-            const condCount = group.conditions.length;
-
-            return (
-              <div key={group.id}>
-                {/* AND separator between groups */}
-                {groupIndex > 0 && (
-                  <div className="flex items-center gap-3 py-4">
-                    <div className="h-px flex-1 bg-primary/20" />
-                    <span className="text-xs font-bold text-primary bg-primary/10 px-3 py-1 rounded-full">AND</span>
-                    <div className="h-px flex-1 bg-primary/20" />
-                  </div>
-                )}
-
-                <Collapsible open={!isCollapsed} onOpenChange={() => toggleGroupCollapse(group.id)}>
-                  <Card className="border-border overflow-hidden">
-                    {/* Group header */}
-                    <div className="flex items-center justify-between px-4 py-3 border-b border-border bg-muted/40">
-                      <CollapsibleTrigger asChild>
-                        <button className="flex items-center gap-2 text-sm text-foreground hover:text-foreground/80 transition-colors">
-                          {isCollapsed ? (
-                            <ChevronRight className="w-4 h-4" />
-                          ) : (
-                            <ChevronDown className="w-4 h-4" />
-                          )}
-                          <span className="font-semibold">Group {groupIndex + 1}</span>
-                          <span className="text-xs text-muted-foreground ml-1">
-                            {condCount === 0
-                              ? '(empty)'
-                              : `${condCount} condition${condCount !== 1 ? 's' : ''}`}
-                          </span>
-                        </button>
-                      </CollapsibleTrigger>
-
-                      <div className="flex items-center gap-2 text-sm">
-                        <span className="text-xs text-muted-foreground hidden sm:inline">Match</span>
-                        <select
-                          value={group.groupOperator}
-                          onChange={e =>
-                            setGroupOp(group.id, e.target.value === 'OR' ? 'OR' : 'AND')
-                          }
-                          className="px-2 py-1.5 border border-border rounded-md text-xs bg-card text-foreground font-medium cursor-pointer hover:bg-muted/50 transition-colors"
-                        >
-                          <option value="AND">ALL (AND)</option>
-                          <option value="OR">ANY (OR)</option>
-                        </select>
-                        {groups.length > 1 && (
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => removeGroup(group.id)}
-                            className="h-7 w-7 text-muted-foreground hover:text-destructive"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-
-                    <CollapsibleContent>
-                      <CardContent className="p-4 space-y-3">
-                        {/* Empty state */}
-                        {condCount === 0 && (
-                          <div className="text-center py-8 border border-dashed border-border rounded-lg bg-muted/10">
-                            <Users className="w-8 h-8 text-muted-foreground/30 mx-auto mb-2" />
-                            <p className="text-sm text-muted-foreground">
-                              No conditions yet. Add one below — customer traits,
-                              order history, Shopify events and more.
-                            </p>
-                          </div>
-                        )}
-
-                        {/* Condition rows */}
-                        {group.conditions.map((c, cIndex) => (
-                          <div key={c.id}>
-                            {cIndex > 0 && (
-                              <div className="flex items-center gap-2 text-[10px] font-semibold text-muted-foreground py-1.5">
-                                <div className="h-px flex-1 bg-border" />
-                                {group.groupOperator}
-                                <div className="h-px flex-1 bg-border" />
-                              </div>
-                            )}
-                            <ConditionRow
-                              condition={c}
-                              onChange={next => updateCondition(group.id, c.id, next)}
-                              onRemove={() => removeCondition(group.id, c.id)}
-                            />
-                          </div>
-                        ))}
-
-                        {/* Action button */}
-                        <div className="flex items-center gap-2 pt-2">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => addCondition(group.id)}
-                            className="text-xs h-9"
-                          >
-                            <Plus className="w-3.5 h-3.5 mr-1.5" />
-                            Add Condition
-                          </Button>
-                        </div>
-                      </CardContent>
-                    </CollapsibleContent>
-                  </Card>
-                </Collapsible>
-              </div>
-            );
-          })}
-
-          {/* Add Group button */}
-          <Button variant="outline" size="sm" onClick={addGroup} className="w-full h-10 border-dashed border-2">
-            <Plus className="w-4 h-4 mr-1.5" /> Add Another Group
-          </Button>
-        </div>
+        <ConditionGroupsEditor groups={groups} onChange={setGroups} segmentId={segmentId} />
       </div>
 
       {/* ─── Right Column: Live Preview Panel ─── */}
@@ -435,7 +233,7 @@ export default function SegmentBuilder({
                   <div className="py-2">
                     <Users className="w-8 h-8 text-muted-foreground/30 mx-auto mb-2" />
                     <p className="text-sm text-muted-foreground">
-                      Add filters to preview matching customers
+                      {missing ?? 'Add conditions to see who matches'}
                     </p>
                   </div>
                 )}
@@ -520,13 +318,14 @@ export default function SegmentBuilder({
             <div className="px-4 pb-4">
               <Button
                 onClick={doSave}
-                disabled={!name || isSaving}
+                disabled={!name.trim() || isSaving || Boolean(missing)}
                 className="w-full bg-primary hover:bg-primary/90 text-primary-foreground"
                 size="lg"
               >
                 <Save className="w-4 h-4 mr-2" />
                 {isSaving ? 'Saving...' : segmentId ? 'Update Segment' : 'Save Segment'}
               </Button>
+              {saveError && <p role="alert" className="mt-2 text-xs text-destructive">{saveError}</p>}
             </div>
           </Card>
         </div>
@@ -552,7 +351,7 @@ export default function SegmentBuilder({
           </div>
           <Button
             onClick={doSave}
-            disabled={!name || isSaving}
+            disabled={!name.trim() || isSaving || Boolean(missing)}
             className="bg-primary hover:bg-primary/90 text-primary-foreground"
           >
             <Save className="w-4 h-4 mr-1" />
@@ -561,6 +360,7 @@ export default function SegmentBuilder({
         </div>
       </div>
     </div>
+    </SegmentOptionsProvider>
     </SegmentFieldsProvider>
   );
 }

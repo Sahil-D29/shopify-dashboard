@@ -1,3 +1,4 @@
+import { audienceOf, audienceProblem, parseAudience } from '@/lib/campaigns/audience-definition';
 import { getCurrentStoreId } from '@/lib/tenant/api-helpers';
 import { prepareTemplate } from '@/lib/whatsapp/template-send';
 import { campaignTemplateInput } from '@/lib/whatsapp/campaign-config';
@@ -99,7 +100,14 @@ export async function PUT(
     if (['RUNNING', 'COMPLETED'].includes(existingCampaign.status)) return NextResponse.json({ error: 'Duplicate a running or completed campaign to change its content.' }, { status: 409 });
     if (existingCampaign.status === 'FAILED' && await prisma.campaignLog.count({ where: { campaignId: id, whatsappMessageId: { not: null } } })) return NextResponse.json({ error: 'This campaign has accepted messages. Duplicate it to send again.' }, { status: 409 });
     if (updates.status === 'RUNNING' || updates.status === 'COMPLETED') return NextResponse.json({ error: 'Use the campaign launch action to send a draft.' }, { status: 409 });
+    if (updates.audience) {
+      try { updates.audience = parseAudience(updates.audience); }
+      catch (error) { return NextResponse.json({ error: getErrorMessage(error) }, { status: 422 }); }
+      updates.segmentIds = updates.audience.include.segmentIds;
+    }
     if (updates.status === 'SCHEDULED' || (updates.status !== 'DRAFT' && existingCampaign.status === 'SCHEDULED')) {
+      const problem = audienceProblem(audienceOf({ ...existingCampaign, ...updates }));
+      if (problem) return NextResponse.json({ error: problem }, { status: 422 });
       try { await prepareTemplate(storeId, campaignTemplateInput({ ...existingCampaign, ...updates }), {}, true); }
       catch (error) { const issues = errorIssues(error); return NextResponse.json({ error: issues[0].message, issues }, { status: 422 }); }
     }
@@ -126,7 +134,7 @@ export async function PUT(
     if (updates.scheduledAt !== undefined) {
       dbUpdates.scheduledAt = updates.scheduledAt ? new Date(updates.scheduledAt) : null;
     }
-    for (const field of ['whatsappConfig', 'templateId', 'segmentIds', 'sendingSpeed', 'scheduleType', 'timezone']) {
+    for (const field of ['whatsappConfig', 'templateId', 'segmentIds', 'audience', 'sendingSpeed', 'scheduleType', 'timezone']) {
       if ((updates as any)[field] !== undefined) dbUpdates[field] = (updates as any)[field];
     }
     const dbCampaign = await prisma.campaign.update({

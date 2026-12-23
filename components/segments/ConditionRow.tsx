@@ -1,449 +1,254 @@
 'use client';
 
-import { useState } from 'react';
-import { Trash2, Clock, Hash, Plus, ChevronDown, ChevronRight, Filter } from 'lucide-react';
+import { Hash, Plus, Trash2 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import {
-  SEGMENT_OPERATORS,
-  type SegmentFieldType,
-  type EntityType,
-} from '@/lib/constants/segment-fields';
-import { FieldSelect } from './FieldSelect';
-import { useSegmentFields } from './segment-fields-context';
-import { SubFilterRow } from './SubFilterRow';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { SEGMENT_OPERATORS } from '@/lib/constants/segment-fields';
+import { getSubFilterProperties } from '@/lib/constants/sub-filter-properties';
+import { isEventField } from '@/lib/segments/evaluator';
+import { NEGATIVE } from '@/lib/segments/describe';
+import { dateConditionWindow } from '@/lib/segments/time-range';
+import type { FrequencyQualifier, SubFilter, TimeWindow } from '@/lib/types/segment';
 import { ProductSelect } from '@/components/selectors/ProductSelect';
-import { CampaignSelect } from '@/components/selectors/CampaignSelect';
-import { TemplateSelect } from '@/components/selectors/TemplateSelect';
-import { SegmentSelect } from '@/components/selectors/SegmentSelect';
-import { JourneySelect } from '@/components/selectors/JourneySelect';
-import { CountrySelect } from '@/components/selectors/CountrySelect';
-import { StateSelect } from '@/components/selectors/StateSelect';
-import { FlowSelect } from '@/components/selectors/FlowSelect';
 import { AgentSelect } from '@/components/selectors/AgentSelect';
 import { CollectionSelect } from '@/components/selectors/CollectionSelect';
-import type { SubFilter, TimeWindow, FrequencyQualifier } from '@/lib/types/segment';
-import { getSubFilterProperties, FIELD_TO_SUBFILTER_CATEGORY, UNIVERSAL_SUB_FILTER_PROPERTIES } from '@/lib/constants/sub-filter-properties';
-
-type NumberRange = [number, number];
+import { FieldSelect } from './FieldSelect';
+import { OptionPicker } from './OptionPicker';
+import { SubFilterRow } from './SubFilterRow';
+import { TimeRangePicker } from './TimeRangePicker';
+import { useSegmentFields } from './segment-fields-context';
 
 export interface ConditionValue {
   id: string;
   field: string;
   operator: string;
-  value: string | number | string[] | NumberRange;
-  // Sub-filter system
+  value: string | number | string[] | [number, number];
   subFilters?: SubFilter[];
   subFilterOperator?: 'AND' | 'OR';
   timeWindow?: TimeWindow;
   frequency?: FrequencyQualifier;
 }
 
-const ensureNumberRange = (value: ConditionValue['value']): NumberRange => {
-  if (Array.isArray(value)) {
-    const [min, max] = value as Array<string | number | undefined>;
-    return [Number(min ?? 0), Number(max ?? 0)];
-  }
-  return [0, 0];
+/** Operators of older saved conditions that are no longer offered, so they still show what they do. */
+const OLD_OPERATORS: Record<string, string> = {
+  contains: 'contains the text', not_contains: 'does not contain the text', equals: 'is', not_equals: 'is not',
+  starts_with: 'starts with', ends_with: 'ends with', in: 'is any of', not_in: 'is none of', is_empty: 'is empty', is_not_empty: 'is not empty',
 };
+const NO_VALUE = new Set(['is_empty', 'is_not_empty', 'is_true', 'is_false']);
+const OPPOSITE: Record<string, string> = { equals: 'not_equals', in: 'not_in', contains: 'not_contains', is_true: 'is_false' };
 
-export default function ConditionRow({
-  condition,
-  onChange,
-  onRemove,
-}: {
+const listOf = (value: ConditionValue['value']): string[] => (Array.isArray(value) ? value.map(String) : String(value ?? '').split(',').map(item => item.trim())).filter(Boolean);
+const numberOf = (text: string): number | string => (text === '' ? '' : Number(text));
+
+function CountPicker({ value, onChange }: { value: FrequencyQualifier | undefined; onChange: (value: FrequencyQualifier | undefined) => void }) {
+  const text = !value ? 'any number of times'
+    : value.type === 'between' ? `between ${value.count} and ${value.max ?? value.count} times`
+      : `${value.type.replace('_', ' ')} ${value.count} ${value.count === 1 ? 'time' : 'times'}`;
+  const number = (raw: string) => Math.max(0, Math.floor(Number(raw) || 0));
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button type="button" variant="outline" size="sm" className={`h-8 gap-1.5 text-xs font-normal ${value ? '' : 'text-muted-foreground'}`}>
+          <Hash className="h-3.5 w-3.5 text-primary" /> {text}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-auto max-w-[calc(100vw-2rem)] p-3">
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <select
+            aria-label="Count"
+            value={value?.type ?? ''}
+            onChange={event => onChange(event.target.value ? { type: event.target.value as FrequencyQualifier['type'], count: value?.count ?? 1, ...(event.target.value === 'between' ? { max: value?.max ?? (value?.count ?? 1) + 1 } : {}) } : undefined)}
+            className="h-8 rounded-md border border-input bg-background px-2 text-sm"
+          >
+            <option value="">any number of times</option>
+            <option value="at_least">at least</option>
+            <option value="at_most">at most</option>
+            <option value="exactly">exactly</option>
+            <option value="between">between</option>
+          </select>
+          {value && <Input type="number" min={0} aria-label="Times" value={value.count} onChange={event => onChange({ ...value, count: number(event.target.value) })} className="h-8 w-20" />}
+          {value?.type === 'between' && <>and <Input type="number" min={0} aria-label="Most times" value={value.max ?? value.count} onChange={event => onChange({ ...value, max: number(event.target.value) })} className="h-8 w-20" /></>}
+          {value && 'times'}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+const Label = ({ children }: { children: React.ReactNode }) => <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{children}</span>;
+
+export default function ConditionRow({ condition, onChange, onRemove, segmentId }: {
   condition: ConditionValue;
   onChange: (next: ConditionValue) => void;
   onRemove: () => void;
+  /** The segment being edited: it can't refer to itself. */
+  segmentId?: string;
 }) {
   const { getOption, getCustomSubFilters } = useSegmentFields();
+  const field = getOption(condition.field);
+  const type = field?.type ?? 'text';
+  const isEvent = isEventField(condition.field);
+  const isList = type === 'tags' || type === 'list';
+  const set = (part: Partial<ConditionValue>) => onChange({ ...condition, ...part });
 
-  const getFieldType = (field: string): SegmentFieldType => getOption(field)?.type ?? 'text';
-  const getFieldEntityType = (field: string): EntityType | undefined => getOption(field)?.entityType;
-  const getFieldMeta = (field: string) => getOption(field);
+  const properties = isEvent ? getCustomSubFilters(condition.field) ?? getSubFilterProperties(condition.field) : [];
+  const filters = condition.subFilters ?? [];
+  const addFilter = () => set({
+    subFilters: [...filters, { id: crypto.randomUUID(), property: properties[0].name, operator: properties[0].type === 'number' ? 'greater_than_or_equal' : 'equals', value: '' }],
+    subFilterOperator: condition.subFilterOperator ?? 'AND',
+  });
 
-  const fieldType = getFieldType(condition.field);
-  const operators = SEGMENT_OPERATORS[fieldType] ?? SEGMENT_OPERATORS.text;
-  const fieldMeta = getFieldMeta(condition.field);
-
-  const showTimeWindow = fieldMeta?.supportsTimeWindow ?? false;
-  const showFrequency = fieldMeta?.supportsFrequency ?? false;
-  // Custom events provide their own property sub-filters; otherwise use the category map.
-  const customSubFilters = getCustomSubFilters(condition.field);
-  const subFilterCategory = FIELD_TO_SUBFILTER_CATEGORY[condition.field];
-  const availableSubFilterProps = customSubFilters
-    ? customSubFilters
-    : subFilterCategory
-      ? getSubFilterProperties(condition.field)
-      : UNIVERSAL_SUB_FILTER_PROPERTIES;
-
-  // Auto-expand the filter panel when the field supports sub-filters (or already has advanced
-  // config) so the property-filter dropdown is visible without hunting for the funnel icon.
-  const [isExpanded, setIsExpanded] = useState(
-    !!(condition.subFilters?.length || condition.timeWindow?.amount || condition.frequency?.count
-      || fieldMeta?.supportsSubFilters)
-  );
-
-  const hasAdvanced = true; // Every condition has expandable filters
-
-  const isNoValueOp =
-    condition.operator === 'is_empty' ||
-    condition.operator === 'is_not_empty' ||
-    condition.operator === 'is_true' ||
-    condition.operator === 'is_false';
-
-  const addSubFilter = () => {
-    const firstProp = availableSubFilterProps[0];
-    if (!firstProp) return;
-    const newSf: SubFilter = {
-      id: crypto.randomUUID(),
-      property: firstProp.name,
-      operator: 'equals',
-      value: '',
-    };
+  const chooseField = (next: string) => {
+    const option = getOption(next);
+    const nextType = option?.type ?? 'text';
     onChange({
-      ...condition,
-      subFilters: [...(condition.subFilters || []), newSf],
-      subFilterOperator: condition.subFilterOperator || 'AND',
+      id: condition.id,
+      field: next,
+      operator: isEventField(next) ? (nextType === 'boolean' ? 'is_true' : 'equals') : SEGMENT_OPERATORS[nextType][0].value,
+      value: option?.options ? [] : '',
+      timeWindow: nextType === 'date' || next === 'orders_in_last_x_days' ? { mode: 'last', amount: 30, unit: 'days' } : undefined,
     });
   };
 
-  const updateSubFilter = (sfId: string, updated: SubFilter) => {
-    onChange({
-      ...condition,
-      subFilters: (condition.subFilters || []).map(sf => sf.id === sfId ? updated : sf),
-    });
-  };
+  const offered = SEGMENT_OPERATORS[type] ?? SEGMENT_OPERATORS.text;
+  const operators = isEvent || type === 'date' || offered.some(item => item.value === condition.operator)
+    ? offered
+    : [{ value: condition.operator, label: OLD_OPERATORS[condition.operator] ?? condition.operator }, ...offered];
+  const negative = NEGATIVE.has(condition.operator);
 
-  const removeSubFilter = (sfId: string) => {
-    onChange({
-      ...condition,
-      subFilters: (condition.subFilters || []).filter(sf => sf.id !== sfId),
-    });
-  };
+  const value = (() => {
+    if (type === 'date') return null;
+    if (field?.options && (isEvent || isList)) {
+      if (isList && (NO_VALUE.has(condition.operator) || condition.operator.includes('contains') || condition.operator.endsWith('_with'))) {
+        return NO_VALUE.has(condition.operator) ? null
+          : <Input value={String(condition.value ?? '')} onChange={event => set({ value: event.target.value })} className="h-9 min-w-[180px] flex-1" />;
+      }
+      return (
+        <OptionPicker
+          kind={field.options}
+          values={listOf(condition.value)}
+          allowNew={field.allowNew}
+          exclude={field.options === 'segments' ? segmentId : undefined}
+          placeholder={isEvent ? `Any ${field.options === 'flows' ? 'form' : field.options.replace(/s$/, '')}` : 'Choose…'}
+          onChange={values => set({ value: values, ...(isEvent ? { operator: negative ? 'is_false' : 'is_true' } : ['equals', 'in'].includes(condition.operator) ? { operator: 'has_any' } : ['not_equals', 'not_in'].includes(condition.operator) ? { operator: 'has_none' } : {}) })}
+          className="min-w-[200px] flex-1"
+        />
+      );
+    }
+    if (NO_VALUE.has(condition.operator)) return null;
+    if (type === 'number') {
+      if (condition.operator === 'between') {
+        const [min = '', max = ''] = Array.isArray(condition.value) ? condition.value : [];
+        return (
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Input type="number" aria-label="From" value={min} onChange={event => set({ value: [numberOf(event.target.value), max] as never })} className="h-9 w-28" />
+            and
+            <Input type="number" aria-label="To" value={max} onChange={event => set({ value: [min, numberOf(event.target.value)] as never })} className="h-9 w-28" />
+          </div>
+        );
+      }
+      return <Input type="number" aria-label="Value" value={Array.isArray(condition.value) ? '' : condition.value} onChange={event => set({ value: numberOf(event.target.value) })} className="h-9 w-32" />;
+    }
+    const single = typeof condition.value === 'string' ? condition.value : listOf(condition.value).join(', ');
+    const picker = { value: single, onValueChange: (next: string) => set({ value: next }), className: 'min-w-[200px] flex-1' };
+    if (field?.entityType === 'product') return <ProductSelect {...picker} />;
+    if (field?.entityType === 'collection') return <CollectionSelect {...picker} />;
+    if (field?.entityType === 'agent') return <AgentSelect {...picker} />;
+    if (condition.field === 'order_payment_method') {
+      return (
+        <select aria-label="Payment" value={['cod', 'prepaid'].includes(single) ? single : ''} onChange={event => set({ value: event.target.value })} className="h-9 rounded-md border border-input bg-background px-2 text-sm">
+          <option value="" disabled>{single || 'Choose…'}</option>
+          <option value="cod">Cash on delivery</option>
+          <option value="prepaid">Prepaid</option>
+        </select>
+      );
+    }
+    return <Input value={single} onChange={event => set({ value: event.target.value })} placeholder="Enter a value…" className="h-9 min-w-[180px] flex-1" />;
+  })();
 
   return (
-    <div className="rounded-lg border border-border bg-card overflow-hidden transition-shadow hover:shadow-sm">
-      {/* Main condition row */}
-      <div className="p-3 space-y-2">
-        {/* Row 1: Field + Operator + Delete */}
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Expand toggle */}
-          <button
-            onClick={() => setIsExpanded(!isExpanded)}
-            className={`shrink-0 p-1 rounded transition-colors ${isExpanded ? 'text-primary bg-primary/10' : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'}`}
-            title="Toggle filters"
-          >
-            {isExpanded ? <ChevronDown className="w-3.5 h-3.5" /> : <Filter className="w-3.5 h-3.5" />}
-          </button>
-
-          {/* Field selector */}
-          <FieldSelect
-            value={condition.field}
-            onValueChange={(nextField) => {
-              const nextType = getFieldType(nextField);
-              const defaultOp = SEGMENT_OPERATORS[nextType]?.[0]?.value ?? '';
-              // Reveal the property-filter panel for fields that support sub-filters
-              if (getOption(nextField)?.supportsSubFilters) setIsExpanded(true);
-              onChange({
-                ...condition,
-                field: nextField,
-                operator: defaultOp,
-                value: '',
-                subFilters: undefined,
-                subFilterOperator: undefined,
-                timeWindow: undefined,
-                frequency: undefined,
-              });
-            }}
-            className="flex-1 min-w-0 basis-full sm:basis-auto sm:min-w-[160px]"
-          />
-
-          {/* Operator selector */}
-          <Select
-            value={condition.operator}
-            onValueChange={(op) => onChange({ ...condition, operator: op })}
-          >
-            <SelectTrigger className="flex-1 sm:flex-none w-auto sm:w-[130px] min-w-[110px]">
-              <SelectValue placeholder="Operator" />
-            </SelectTrigger>
-            <SelectContent>
-              {operators.map(op => (
-                <SelectItem key={op.value} value={op.value}>
-                  {op.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={onRemove}
-            className="shrink-0 h-8 w-8 text-muted-foreground hover:text-destructive"
-            aria-label="Remove condition"
-          >
-            <Trash2 className="w-4 h-4" />
-          </Button>
+    <div className="space-y-2.5 rounded-lg border border-border bg-card p-3">
+      <div className="flex items-start gap-2">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+          {isEvent && (
+            <Select
+              value={negative ? 'not' : 'did'}
+              onValueChange={next => {
+                const positive = Object.keys(OPPOSITE).find(key => OPPOSITE[key] === condition.operator) ?? condition.operator;
+                set({ operator: next === 'not' ? OPPOSITE[positive] ?? 'not_equals' : positive });
+              }}
+            >
+              <SelectTrigger className="h-9 w-[105px] font-medium" aria-label="Did or did not"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="did">Did</SelectItem>
+                <SelectItem value="not">Did not</SelectItem>
+              </SelectContent>
+            </Select>
+          )}
+          <FieldSelect value={condition.field} onValueChange={chooseField} className="h-9 min-w-[200px] flex-1 sm:max-w-[320px]" />
+          {!isEvent && type !== 'date' && (
+            <Select
+              value={condition.operator}
+              onValueChange={operator => {
+                const wasList = Array.isArray(condition.value);
+                const wantsList = operator === 'between' || operator.startsWith('has_');
+                set({ operator, ...(wasList !== wantsList && !NO_VALUE.has(operator) ? { value: wantsList ? (operator === 'between' ? ([] as never) : listOf(condition.value)) : '' } : {}) });
+              }}
+            >
+              <SelectTrigger className="h-9 w-auto min-w-[110px]" aria-label="Condition"><SelectValue /></SelectTrigger>
+              <SelectContent>{operators.map(item => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent>
+            </Select>
+          )}
+          {type === 'date' && (
+            <>
+              <Select value={negative ? 'not_in_range' : 'in_range'} onValueChange={operator => set({ operator, value: '', timeWindow: dateConditionWindow(condition) })}>
+                <SelectTrigger className="h-9 w-[90px]" aria-label="Condition"><SelectValue /></SelectTrigger>
+                <SelectContent>{SEGMENT_OPERATORS.date.map(item => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent>
+              </Select>
+              <TimeRangePicker allowAny={false} value={dateConditionWindow(condition)} onChange={timeWindow => set({ operator: negative ? 'not_in_range' : 'in_range', value: '', timeWindow })} className="h-9" />
+            </>
+          )}
+          {value}
         </div>
-
-        {/* Row 2: Value input (full width) */}
-        {!isNoValueOp && fieldType !== 'boolean' && (
-          <div className="pl-8">
-            {fieldType === 'number' && condition.operator === 'between' ? (
-              <div className="flex items-center gap-2">
-                {(() => {
-                  const [minValue, maxValue] = ensureNumberRange(condition.value);
-                  return (
-                    <>
-                      <Input
-                        type="number"
-                        placeholder="Min"
-                        value={String(minValue)}
-                        onChange={event => {
-                          const min = Number(event.target.value || 0);
-                          onChange({ ...condition, value: [min, maxValue] });
-                        }}
-                        className="w-28"
-                      />
-                      <span className="text-sm text-muted-foreground">and</span>
-                      <Input
-                        type="number"
-                        placeholder="Max"
-                        value={String(maxValue)}
-                        onChange={event => {
-                          const max = Number(event.target.value || 0);
-                          onChange({ ...condition, value: [minValue, max] });
-                        }}
-                        className="w-28"
-                      />
-                    </>
-                  );
-                })()}
-              </div>
-            ) : fieldType === 'number' ? (
-              <Input
-                type="number"
-                value={typeof condition.value === 'number' ? condition.value : Number(condition.value ?? 0)}
-                onChange={event => onChange({ ...condition, value: Number(event.target.value) })}
-                className="w-40"
-              />
-            ) : fieldType === 'date' ? (
-              <Input
-                type={condition.operator === 'in_last_days' || condition.operator === 'in_last_weeks' || condition.operator === 'in_last_months' ? 'number' : 'date'}
-                placeholder={condition.operator === 'in_last_days' ? 'Days' : condition.operator === 'in_last_weeks' ? 'Weeks' : condition.operator === 'in_last_months' ? 'Months' : ''}
-                value={typeof condition.value === 'string' ? condition.value : String(condition.value ?? '')}
-                onChange={event =>
-                  onChange({
-                    ...condition,
-                    value: condition.operator === 'in_last_days' || condition.operator === 'in_last_weeks' || condition.operator === 'in_last_months'
-                      ? Number(event.target.value)
-                      : event.target.value,
-                  })
-                }
-                className="w-44"
-              />
-            ) : (() => {
-              const entityType = getFieldEntityType(condition.field);
-              const strValue = typeof condition.value === 'string' ? condition.value : '';
-              const selectClass = "w-full max-w-xs";
-              if (entityType === 'product') {
-                return <ProductSelect value={strValue} onValueChange={(val) => onChange({ ...condition, value: val })} className={selectClass} />;
-              }
-              if (entityType === 'campaign') {
-                return <CampaignSelect value={strValue} onValueChange={(val) => onChange({ ...condition, value: val })} className={selectClass} />;
-              }
-              if (entityType === 'template') {
-                return <TemplateSelect value={strValue} onValueChange={(val) => onChange({ ...condition, value: val })} className={selectClass} />;
-              }
-              if (entityType === 'journey') {
-                return <JourneySelect value={strValue} onValueChange={(val) => onChange({ ...condition, value: val })} className={selectClass} />;
-              }
-              if (entityType === 'segment') {
-                return <SegmentSelect value={strValue} onValueChange={(val) => onChange({ ...condition, value: val })} className={selectClass} />;
-              }
-              if (entityType === 'country') {
-                return <CountrySelect value={strValue} onValueChange={(val) => onChange({ ...condition, value: val })} className={selectClass} />;
-              }
-              if (entityType === 'state') {
-                return <StateSelect value={strValue} onValueChange={(val) => onChange({ ...condition, value: val })} className={selectClass} />;
-              }
-              if (entityType === 'flow') {
-                return <FlowSelect value={strValue} onValueChange={(val) => onChange({ ...condition, value: val })} className={selectClass} />;
-              }
-              if (entityType === 'agent') {
-                return <AgentSelect value={strValue} onValueChange={(val) => onChange({ ...condition, value: val })} className={selectClass} />;
-              }
-              if (entityType === 'collection') {
-                return <CollectionSelect value={strValue} onValueChange={(val) => onChange({ ...condition, value: val })} className={selectClass} />;
-              }
-              return (
-                <Input
-                  type="text"
-                  value={strValue}
-                  onChange={event => onChange({ ...condition, value: event.target.value })}
-                  placeholder="Enter value..."
-                  className="w-full max-w-xs"
-                />
-              );
-            })()}
-          </div>
-        )}
+        <Button type="button" variant="ghost" size="icon" onClick={onRemove} className="h-9 w-9 shrink-0 text-muted-foreground hover:text-destructive" aria-label="Remove condition"><Trash2 className="h-4 w-4" /></Button>
       </div>
 
-      {/* Expanded section: Time window + Frequency + Sub-filters */}
-      {isExpanded && (
-        <div className="border-t border-border bg-muted/20 px-3 py-3 space-y-3">
-          {/* Time Window & Frequency row */}
-          {(showTimeWindow || showFrequency) && (
-            <div className="flex flex-wrap items-center gap-3 pl-4">
-              {showTimeWindow && (
-                <div className="flex items-center gap-1.5 bg-card rounded-md border border-border px-2.5 py-1.5">
-                  <Clock className="w-3.5 h-3.5 text-primary shrink-0" />
-                  <span className="text-xs text-muted-foreground">in the last</span>
-                  <Input
-                    type="number"
-                    min={0}
-                    value={condition.timeWindow?.amount ?? ''}
-                    onChange={(e) =>
-                      onChange({
-                        ...condition,
-                        timeWindow: {
-                          amount: Number(e.target.value) || 0,
-                          unit: condition.timeWindow?.unit || 'days',
-                        },
-                      })
-                    }
-                    placeholder="0"
-                    className="w-14 h-6 text-xs"
-                  />
-                  <Select
-                    value={condition.timeWindow?.unit || 'days'}
-                    onValueChange={(unit) =>
-                      onChange({
-                        ...condition,
-                        timeWindow: {
-                          amount: condition.timeWindow?.amount || 0,
-                          unit: unit as TimeWindow['unit'],
-                        },
-                      })
-                    }
-                  >
-                    <SelectTrigger className="w-[80px] h-6 text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="days" className="text-xs">days</SelectItem>
-                      <SelectItem value="weeks" className="text-xs">weeks</SelectItem>
-                      <SelectItem value="months" className="text-xs">months</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  {condition.timeWindow?.amount ? (
-                    <button
-                      onClick={() => onChange({ ...condition, timeWindow: undefined })}
-                      className="text-[10px] text-muted-foreground hover:text-destructive ml-1"
-                    >
-                      ✕
-                    </button>
-                  ) : null}
-                </div>
-              )}
-
-              {showFrequency && (
-                <div className="flex items-center gap-1.5 bg-card rounded-md border border-border px-2.5 py-1.5">
-                  <Hash className="w-3.5 h-3.5 text-primary shrink-0" />
-                  <Select
-                    value={condition.frequency?.type || ''}
-                    onValueChange={(type) =>
-                      onChange({
-                        ...condition,
-                        frequency: {
-                          type: type as FrequencyQualifier['type'],
-                          count: condition.frequency?.count || 1,
-                        },
-                      })
-                    }
-                  >
-                    <SelectTrigger className="w-[90px] h-6 text-xs">
-                      <SelectValue placeholder="Frequency" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="at_least" className="text-xs">at least</SelectItem>
-                      <SelectItem value="at_most" className="text-xs">at most</SelectItem>
-                      <SelectItem value="exactly" className="text-xs">exactly</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  {condition.frequency?.type && (
-                    <>
-                      <Input
-                        type="number"
-                        min={0}
-                        value={condition.frequency?.count ?? 1}
-                        onChange={(e) =>
-                          onChange({
-                            ...condition,
-                            frequency: {
-                              type: condition.frequency!.type,
-                              count: Number(e.target.value) || 0,
-                            },
-                          })
-                        }
-                        className="w-14 h-6 text-xs"
-                      />
-                      <span className="text-xs text-muted-foreground">times</span>
-                    </>
-                  )}
-                </div>
+      {(isEvent || (type !== 'date' && field?.supportsTimeWindow)) && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          {isEvent && <div className="flex items-center gap-2"><Label>Count</Label><CountPicker value={condition.frequency} onChange={frequency => set({ frequency })} /></div>}
+          <div className="flex items-center gap-2">
+            <Label>When</Label>
+            <TimeRangePicker value={condition.timeWindow} onChange={timeWindow => set({ timeWindow })} />
+            {condition.field === 'orders_in_last_x_days' && !condition.timeWindow && <span className="text-xs text-muted-foreground">Counts the last 365 days until you choose.</span>}
+          </div>
+          {properties.length > 0 && (
+            <div className="flex items-center gap-2">
+              <Label>Where</Label>
+              <Button type="button" variant="outline" size="sm" onClick={addFilter} className="h-8 gap-1 text-xs font-normal"><Plus className="h-3.5 w-3.5 text-primary" /> {filters.length ? 'Add another' : 'Add a filter'}</Button>
+              {filters.length > 1 && (
+                <select aria-label="Match filters" value={condition.subFilterOperator ?? 'AND'} onChange={event => set({ subFilterOperator: event.target.value as 'AND' | 'OR' })} className="h-8 rounded-md border border-input bg-background px-2 text-xs">
+                  <option value="AND">all match</option>
+                  <option value="OR">any matches</option>
+                </select>
               )}
             </div>
           )}
+        </div>
+      )}
 
-          {/* Sub-filters - available on ALL conditions */}
-          <div className="pl-4 space-y-1.5">
-            {(condition.subFilters || []).length > 0 && (
-              <div className="flex items-center gap-2 pb-1">
-                <Filter className="w-3 h-3 text-muted-foreground" />
-                <span className="text-[10px] text-muted-foreground uppercase tracking-wider font-medium">Property filters</span>
-                <Select
-                  value={condition.subFilterOperator || 'AND'}
-                  onValueChange={(op) => onChange({ ...condition, subFilterOperator: op as 'AND' | 'OR' })}
-                >
-                  <SelectTrigger className="w-[65px] h-5 text-[10px]">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="AND" className="text-xs">AND</SelectItem>
-                    <SelectItem value="OR" className="text-xs">OR</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
-
-            {(condition.subFilters || []).map((sf) => (
-              <SubFilterRow
-                key={sf.id}
-                subFilter={sf}
-                availableProperties={availableSubFilterProps}
-                onChange={(updated) => updateSubFilter(sf.id, updated)}
-                onRemove={() => removeSubFilter(sf.id)}
-              />
-            ))}
-
-            <button
-              onClick={addSubFilter}
-              className="flex items-center gap-1.5 text-xs text-primary hover:text-primary/80 py-1 transition-colors"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Add property filter
-            </button>
-          </div>
+      {filters.length > 0 && (
+        <div className="space-y-1 border-t border-border pt-2">
+          {filters.map(filter => (
+            <SubFilterRow
+              key={filter.id}
+              subFilter={filter}
+              availableProperties={properties}
+              onChange={next => set({ subFilters: filters.map(item => (item.id === filter.id ? next : item)) })}
+              onRemove={() => set({ subFilters: filters.filter(item => item.id !== filter.id) })}
+            />
+          ))}
         </div>
       )}
     </div>

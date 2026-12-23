@@ -4,13 +4,14 @@ import { buildTemplatePayload } from '@/lib/whatsapp/template-payload';
 import { campaignTemplateInput } from '@/lib/whatsapp/campaign-config';
 import { errorIssues, issue, SendValidationError } from '@/lib/whatsapp/issues';
 import { normalizePhone } from '@/lib/whatsapp/normalize-phone';
-import { resolveSegmentCustomers } from '@/lib/segments/resolve-customers';
+import { audienceOf } from '@/lib/campaigns/audience-definition';
+import { resolveCampaignAudience } from '@/lib/campaigns/resolve-audience';
 /**
  * Campaign worker - process one pending CampaignQueueItem per invocation.
  * Supports multi-segment targeting, sending speed rate-limiting, and preserves
  * queue items for audit trail instead of deleting them.
  */
-import { loadOptedOutPhones, personPhone, splitAudience } from '@/lib/campaigns/audience';
+import { loadOptedOutPhones, personPhone } from '@/lib/campaigns/audience';
 import { withApprovedMedia } from '@/lib/whatsapp/template-media';
 import { ShopifyClient } from '@/lib/shopify/client';
 import { prisma } from '@/lib/prisma';
@@ -94,11 +95,12 @@ export async function runCampaignWorkerStep(targetCampaignId?: string): Promise<
         : '',
     });
 
-    // No segment means "everyone" to the audience engine, which must never be sent by accident.
-    if (!campaign.segmentIds?.length && !campaign.segmentId) throw new SendValidationError([issue('SEGMENT_REQUIRED', 'Select at least one segment before sending.', 'segmentIds')]);
-    const matchingCustomers = await resolveSegmentCustomers({ client, storeId,
-      segmentIds: campaign.segmentIds?.length ? campaign.segmentIds : campaign.segmentId ? [campaign.segmentId] : [], forceRefresh: true });
-    if (!matchingCustomers.length) throw new SendValidationError([issue('EMPTY_AUDIENCE', 'No recipients match the selected segment. Review your audience.', 'segmentIds')]);
+    // A resumed campaign continues where it stopped; nobody is messaged twice.
+    const done = new Set((await prisma.campaignLog.findMany({ where: { campaignId: campaign.id, stepIndex: 0 }, select: { customerId: true } }))
+      .map(log => log.customerId).filter(id => id && id !== 'campaign'));
+    // Throws when anyone to include or leave out can't be worked out, so a mistake never widens the send.
+    const resolved = await resolveCampaignAudience({ client, storeId, audience: audienceOf(campaign), fresh: true, done });
+    if (!resolved.matched && !done.size) throw new SendValidationError([issue('EMPTY_AUDIENCE', 'Nobody matches the selected audience. Review it and try again.', 'segmentIds')]);
     const isWhatsApp = !['EMAIL', 'SMS', 'PUSH'].includes(campaign.type);
     const definition = isWhatsApp ? await resolveTemplate(storeId, templateInput) : undefined;
     if (definition) {
@@ -107,16 +109,17 @@ export async function runCampaignWorkerStep(targetCampaignId?: string): Promise<
       templateInput = await withApprovedMedia(storeId, templateInput, definition);
     }
 
-    // WhatsApp: leave out opted-out people and repeated numbers. People without a usable
-    // number stay in, so the log shows why they were not messaged.
+    // People without a usable number stay in, so the log shows why they were not messaged. With a
+    // limit, only people who can be messaged count towards it.
     let optedOutPhones = isWhatsApp ? await loadOptedOutPhones(storeId) : new Set<string>();
-    const split = isWhatsApp ? splitAudience(matchingCustomers, optedOutPhones) : null;
-    const audience = split ? [...split.recipients, ...split.invalidPhone] : matchingCustomers;
-    if (!audience.length) throw new SendValidationError([issue('EMPTY_AUDIENCE', 'Everyone in this segment has opted out.', 'segmentIds')]);
-    // A resumed campaign continues where it stopped; nobody is messaged twice.
-    const done = new Set((await prisma.campaignLog.findMany({ where: { campaignId: campaign.id, stepIndex: 0 }, select: { customerId: true } })).map(log => log.customerId));
-    const toSend = audience.filter(customer => !done.has(String(customer.id)));
-    await prisma.campaign.update({ where: { id: campaign.id }, data: { estimatedReach: audience.length } });
+    const limit = audienceOf(campaign).limit;
+    const everyone = resolved.people.filter(person => !done.has(String(person.id)));
+    const toSend = isWhatsApp
+      ? [...resolved.recipients, ...(limit ? [] : resolved.noPhone)]
+      : limit ? everyone.slice(0, Math.max(0, limit - done.size)) : everyone;
+    const reach = done.size + toSend.length;
+    if (!reach) throw new SendValidationError([issue('EMPTY_AUDIENCE', 'Nobody is left to message: everyone in this audience has opted out, is excluded or was already messaged.', 'segmentIds')]);
+    await prisma.campaign.update({ where: { id: campaign.id }, data: { estimatedReach: reach } });
     let sent = 0;
     let delivered = 0;
     let failed = 0;
@@ -221,7 +224,7 @@ export async function runCampaignWorkerStep(targetCampaignId?: string): Promise<
       const confirmed = outcomes.filter(log => log.deliveredAt || log.readAt).length;
       await tx.campaign.update({ where: { id: campaign.id }, data: {
         status: outcomes.length > 0 && rejected === outcomes.length ? 'FAILED' : 'COMPLETED',
-        estimatedReach: audience.length, completedAt: new Date(), executedAt: campaign.executedAt ?? now,
+        estimatedReach: reach, completedAt: new Date(), executedAt: campaign.executedAt ?? now,
         totalSent: accepted, totalDelivered: isWhatsApp ? confirmed : delivered, totalFailed: rejected,
       } });
     });

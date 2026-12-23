@@ -16,7 +16,6 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { cn } from '@/lib/utils';
 import type { SubFilter } from '@/lib/types/segment';
 import {
@@ -168,7 +167,7 @@ export function SubFilterRow({ subFilter, availableProperties, onChange, onRemov
               </div>
             )}
 
-            <ScrollArea className="max-h-[200px]">
+            <div className="max-h-[200px] overflow-y-auto">
               {loading ? (
                 <div className="flex items-center justify-center py-4">
                   <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
@@ -207,21 +206,33 @@ export function SubFilterRow({ subFilter, availableProperties, onChange, onRemov
                   })}
                 </div>
               )}
-            </ScrollArea>
+            </div>
           </PopoverContent>
         </Popover>
+      );
+    }
+
+    if (subFilter.operator === 'between') {
+      const [min = '', max = ''] = Array.isArray(subFilter.value) ? subFilter.value : [];
+      const update = (value: unknown[]) => onChange({ ...subFilter, value: value as never });
+      return (
+        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <Input type="number" aria-label="From" value={String(min)} onChange={event => update([event.target.value, max])} className="h-8 w-24 text-xs" />
+          and
+          <Input type="number" aria-label="To" value={String(max)} onChange={event => update([min, event.target.value])} className="h-8 w-24 text-xs" />
+        </div>
       );
     }
 
     // Default: plain input
     return (
       <Input
-        type={propType === 'number' ? 'number' : propType === 'date' ? 'date' : 'text'}
+        type={propType === 'number' || subFilter.operator === 'in_last_days' ? 'number' : propType === 'date' ? 'date' : 'text'}
         value={typeof subFilter.value === 'string' ? subFilter.value : String(subFilter.value ?? '')}
         onChange={(e) =>
           onChange({
             ...subFilter,
-            value: propType === 'number' ? Number(e.target.value) : e.target.value,
+            value: propType === 'number' && e.target.value !== '' ? Number(e.target.value) : e.target.value,
           })
         }
         placeholder="Enter value..."
@@ -231,7 +242,7 @@ export function SubFilterRow({ subFilter, availableProperties, onChange, onRemov
   };
 
   return (
-    <div className="flex items-center gap-2 pl-6 py-1.5">
+    <div className="flex flex-wrap items-center gap-2 py-1">
       <span className="text-xs text-muted-foreground shrink-0">where</span>
 
       {/* Property selector */}
@@ -258,7 +269,7 @@ export function SubFilterRow({ subFilter, availableProperties, onChange, onRemov
       {/* Operator selector */}
       <Select
         value={subFilter.operator}
-        onValueChange={(op) => onChange({ ...subFilter, operator: op as SubFilter['operator'] })}
+        onValueChange={(op) => onChange({ ...subFilter, operator: op as SubFilter['operator'], ...((op === 'between') !== (subFilter.operator === 'between') ? { value: '' } : {}) })}
       >
         <SelectTrigger className="w-[110px] h-8 text-xs">
           <SelectValue placeholder="Operator" />

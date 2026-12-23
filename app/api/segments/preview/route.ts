@@ -43,7 +43,7 @@ export async function POST(request: NextRequest) {
       client,
       conditionGroups,
       sampleLimit: 5,
-      forceRefresh: body.forceRefresh ?? true,
+      forceRefresh: body.forceRefresh ?? false,
       storeId,
     });
 

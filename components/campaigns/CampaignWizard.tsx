@@ -43,7 +43,12 @@ import { defaultUtm, resolveUtm, tagUrl } from '@/lib/links/utm';
 import { AdvancedWhatsAppSettings } from '@/components/campaigns/AdvancedWhatsAppSettings';
 import { MobilePreview } from '@/components/journeys/MobilePreview';
 import TemplatePickerModal from '@/components/campaigns/TemplatePickerModal';
-import SegmentBuilder from '@/components/segments/SegmentBuilder';
+import { SegmentFieldsProvider } from '@/components/segments/segment-fields-context';
+import { SegmentOptionsProvider } from '@/components/segments/segment-options-context';
+import { StepAudience } from '@/components/campaigns/audience/StepAudience';
+import { AudienceCounts } from '@/components/campaigns/audience/AudienceCounts';
+import { useAudienceCheck, type AudienceCount } from '@/components/campaigns/audience/useAudienceCheck';
+import { audienceOf, emptyAudience, type CampaignAudience } from '@/lib/campaigns/audience-definition';
 import {
   Dialog,
   DialogContent,
@@ -56,15 +61,6 @@ import FollowUpBuilder, { type FollowUpStep } from '@/components/campaigns/Follo
 interface CampaignWizardProps {
   campaignId?: string;
   onComplete: (campaignId?: string) => void;
-}
-
-/** Who the campaign would message right now, counted by the server. */
-interface AudienceCheck {
-  matched: number;
-  willSend: number;
-  optedOut: number;
-  noPhone: number;
-  duplicates: number;
 }
 
 type ScheduleType = 'IMMEDIATE' | 'SCHEDULED' | 'RECURRING';
@@ -105,7 +101,7 @@ interface CampaignFormData {
   description: string;
   channel: 'WHATSAPP';
   type: CampaignType;
-  segmentIds: string[];
+  audience: CampaignAudience;
   messageContent: CampaignMessageContent;
   scheduleType: ScheduleType;
   scheduledAt?: number;
@@ -190,7 +186,7 @@ const defaultCampaignData: CampaignFormData = {
   description: '',
   channel: 'WHATSAPP',
   type: 'ONE_TIME',
-  segmentIds: [],
+  audience: emptyAudience(),
   messageContent: { body: '' },
   scheduleType: 'IMMEDIATE',
   scheduledAt: undefined,
@@ -262,7 +258,7 @@ export default function CampaignWizard({ campaignId, onComplete }: CampaignWizar
         description: campaign.description ?? '',
         channel: 'WHATSAPP',
         type: (campaign.type as CampaignType | undefined) ?? 'ONE_TIME',
-        segmentIds: campaign.segmentIds ?? [],
+        audience: audienceOf(campaign),
         messageContent: campaign.messageContent ?? { body: '' },
         scheduleType: (campaign.scheduleType as ScheduleType | undefined) ?? 'IMMEDIATE',
         scheduledAt: campaign.scheduledAt,
@@ -315,15 +311,6 @@ export default function CampaignWizard({ campaignId, onComplete }: CampaignWizar
   }, [campaignId, loadCampaign]);
 
   const steps = useMemo(() => stepFlow, []);
-  const selectedSegments = useMemo(
-    () => segments.filter(s => campaignData.segmentIds.includes(s.id)),
-    [segments, campaignData.segmentIds],
-  );
-  const estimatedReach = useMemo(
-    () => selectedSegments.reduce((sum, s) => sum + (s.customerCount ?? 0), 0),
-    [selectedSegments],
-  );
-
   const handleNext = () => setCurrentStep(prev => (prev < steps.length ? prev + 1 : prev));
   const handleBack = (event?: React.MouseEvent) => {
     if (event) { event.preventDefault(); event.stopPropagation(); }
@@ -336,30 +323,9 @@ export default function CampaignWizard({ campaignId, onComplete }: CampaignWizar
   // One id per launch, so a second click or a retry can never create a second campaign.
   const launchIdRef = useRef(`camp_${crypto.randomUUID()}`);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [audience, setAudience] = useState<AudienceCheck | null>(null);
-  const [audienceError, setAudienceError] = useState<string | null>(null);
-  const segmentKey = campaignData.segmentIds.join(',');
-
-  // Counting a big store can take half a minute, so start once the audience step is done.
-  const audienceChosen = currentStep > 2;
-  useEffect(() => {
-    if (!audienceChosen || !segmentKey) return;
-    let cancelled = false;
-    setAudience(null);
-    setAudienceError(null);
-    fetch('/api/campaigns/audience-check', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ segmentIds: segmentKey.split(',') }),
-    })
-      .then(async response => {
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(data.error || 'Could not count the audience');
-        if (!cancelled) setAudience(data);
-      })
-      .catch(error => { if (!cancelled) setAudienceError(getErrorMessage(error, 'Could not count the audience')); });
-    return () => { cancelled = true; };
-  }, [audienceChosen, segmentKey]);
+  // Counted while the audience is being chosen, and kept for the review.
+  const count = useAudienceCheck(campaignData.audience, currentStep >= 2);
+  const audience = count.result;
 
   const handleLaunch = async () => {
     if (launchingRef.current) return;
@@ -371,7 +337,7 @@ export default function CampaignWizard({ campaignId, onComplete }: CampaignWizar
       const response = await fetch(url, {
         method,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...campaignData, launchId: launchIdRef.current, estimatedReach: audience?.willSend || estimatedReach || undefined, ...(isEditMode ? { status: campaignData.scheduleType === 'IMMEDIATE' ? 'DRAFT' : 'SCHEDULED' } : {}) }),
+        body: JSON.stringify({ ...campaignData, launchId: launchIdRef.current, estimatedReach: audience?.willSend, ...(isEditMode ? { status: campaignData.scheduleType === 'IMMEDIATE' ? 'DRAFT' : 'SCHEDULED' } : {}) }),
       });
       const payload = (await response.json().catch(() => ({}))) as ApiErrorPayload & { sendError?: string };
       if (!response.ok) throw new Error((payload as any).issues?.map((item: any) => item.message + ' ' + item.action).join(' ') || payload.error || payload.message || 'Unable to save campaign');
@@ -412,7 +378,7 @@ export default function CampaignWizard({ campaignId, onComplete }: CampaignWizar
       const response = await fetch(url, {
         method,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...campaignData, status: 'DRAFT' }),
+        body: JSON.stringify({ ...campaignData, estimatedReach: audience?.willSend, status: 'DRAFT' }),
       });
       const payload = (await response.json().catch(() => ({}))) as ApiErrorPayload;
       if (!response.ok) throw new Error(payload.error ?? payload.message ?? 'Unable to save draft');
@@ -526,13 +492,15 @@ export default function CampaignWizard({ campaignId, onComplete }: CampaignWizar
 
       {/* Body */}
       <div className="min-h-[500px] p-4 sm:p-6 lg:p-8">
+        <SegmentFieldsProvider><SegmentOptionsProvider>
         {currentStep === 1 && <StepDetails campaignData={campaignData} setCampaignData={setCampaignData} availableTriggerEvents={availableTriggerEvents} />}
         {currentStep === 2 && (
-          <StepAudience campaignData={campaignData} setCampaignData={setCampaignData} segments={segments} loadingSegments={loadingSegments} estimatedReach={estimatedReach} onCreateSegment={loadSegments} />
+          <StepAudience audience={campaignData.audience} onChange={next => setCampaignData(prev => ({ ...prev, audience: next }))} count={count} segments={segments} loadingSegments={loadingSegments} onSegmentsChanged={loadSegments} />
         )}
         {currentStep === 3 && <StepMessage campaignData={campaignData} setCampaignData={setCampaignData} />}
         {currentStep === 4 && <StepSchedule campaignData={campaignData} setCampaignData={setCampaignData} />}
-        {currentStep === 5 && <StepReview audience={audience} audienceError={audienceError} campaignData={campaignData} estimatedReach={estimatedReach} selectedSegments={selectedSegments} availableTriggerEvents={availableTriggerEvents} />}
+        {currentStep === 5 && <StepReview count={count} campaignData={campaignData} segments={segments} availableTriggerEvents={availableTriggerEvents} />}
+        </SegmentOptionsProvider></SegmentFieldsProvider>
       </div>
 
       {/* Footer */}
@@ -560,9 +528,9 @@ export default function CampaignWizard({ campaignId, onComplete }: CampaignWizar
             onClick={currentStep === steps.length ? () => setConfirmOpen(true) : handleNext}
             size="lg"
             className="bg-blue-600 hover:bg-blue-700"
-            disabled={loadingCampaign || launching || (currentStep === steps.length && !audienceError && (!audience || audience.willSend === 0)) || (currentStep === 1 && !campaignData.name.trim()) || (currentStep === 2 && campaignData.segmentIds.length === 0) || (currentStep === 3 && !campaignData.messageContent.body.trim())}
+            disabled={loadingCampaign || launching || (currentStep === steps.length && !audience?.willSend) || (currentStep === 1 && !campaignData.name.trim()) || (currentStep === 2 && Boolean(count.problem)) || (currentStep === 3 && !campaignData.messageContent.body.trim())}
           >
-            {loadingCampaign ? 'Loading...' : launching ? 'Launching…' : currentStep === steps.length && !audience && !audienceError ? 'Counting audience…' : currentStep === steps.length ? (isEditMode ? 'Update Campaign' : 'Launch Campaign') : (<>Continue <ChevronRight className="ml-2 h-4 w-4" /></>)}
+            {loadingCampaign ? 'Loading...' : launching ? 'Launching…' : currentStep === steps.length && count.counting ? 'Counting audience…' : currentStep === steps.length ? (isEditMode ? 'Update Campaign' : 'Launch Campaign') : (<>Continue <ChevronRight className="ml-2 h-4 w-4" /></>)}
           </Button>
         </div>
       </div>
@@ -574,7 +542,7 @@ export default function CampaignWizard({ campaignId, onComplete }: CampaignWizar
           </DialogHeader>
           <p className="text-sm text-gray-700">
             <strong>{campaignData.name}</strong> will go to{' '}
-            <strong>{audience ? `${audience.willSend.toLocaleString()} ${audience.willSend === 1 ? 'person' : 'people'}` : `about ${estimatedReach.toLocaleString()} people`}</strong>
+            <strong>{(audience?.willSend ?? 0).toLocaleString('en-IN')} {audience?.willSend === 1 ? 'person' : 'people'}</strong>
             {campaignData.scheduleType === 'IMMEDIATE' ? '. Messages can’t be taken back once sent.' : '.'}
           </p>
           <div className="flex justify-end gap-2 pt-2">
@@ -710,76 +678,6 @@ function StepDetails({
           </div>
         )}
       </div>
-    </div>
-  );
-}
-
-/* ═══════════════════════════════════════════
-   Step 2 — Audience
-   ═══════════════════════════════════════════ */
-function StepAudience({ campaignData, setCampaignData, segments, loadingSegments, estimatedReach, onCreateSegment }: { campaignData: CampaignFormData; setCampaignData: React.Dispatch<React.SetStateAction<CampaignFormData>>; segments: CustomerSegment[]; loadingSegments: boolean; estimatedReach: number; onCreateSegment: () => void }) {
-  const [createSegmentDialogOpen, setCreateSegmentDialogOpen] = useState(false);
-  const handleSegmentCreated = (newSegment: CustomerSegment) => {
-    setCampaignData(p => ({ ...p, segmentIds: [...p.segmentIds, newSegment.id] }));
-    onCreateSegment();
-    setCreateSegmentDialogOpen(false);
-  };
-
-  return (
-    <div className="mx-auto max-w-4xl space-y-6">
-      <div className="flex items-center justify-between">
-        <h3 className="text-xl font-bold text-gray-900">Select Your Audience</h3>
-        <Button type="button" variant="outline" onClick={() => setCreateSegmentDialogOpen(true)} className="flex items-center gap-2">
-          <Plus className="h-4 w-4" /> Create New Segment
-        </Button>
-      </div>
-      <div className="rounded-r-lg border-l-4 border-blue-500 bg-blue-50 p-4">
-        <p className="text-sm text-blue-800">Choose one or more customer segments for this campaign.</p>
-      </div>
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <AudienceStat label="Total Segments" value={segments.length.toLocaleString()} />
-        <AudienceStat label="Selected" value={campaignData.segmentIds.length.toString()} accent />
-        <AudienceStat label="Est. Reach" value={estimatedReach.toLocaleString()} accent />
-      </div>
-      {loadingSegments ? (
-        <div className="flex flex-col items-center justify-center gap-4 py-12">
-          <div className="h-12 w-12 animate-spin rounded-full border-b-2 border-blue-600" />
-          <p className="text-gray-600">Loading segments...</p>
-        </div>
-      ) : segments.length === 0 ? (
-        <div className="rounded-xl bg-gray-50 py-12 text-center">
-          <p className="mb-4 text-gray-600">No segments found. Create segments before launching a campaign.</p>
-          <Button variant="outline" onClick={() => setCreateSegmentDialogOpen(true)}><Users className="mr-2 h-4 w-4" /> Create New Segment</Button>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {segments.map(segment => {
-            const isSelected = campaignData.segmentIds.includes(segment.id);
-            return (
-              <button key={segment.id} onClick={() => setCampaignData(p => ({ ...p, segmentIds: isSelected ? p.segmentIds.filter(id => id !== segment.id) : [...p.segmentIds, segment.id] }))} className={`rounded-xl border-2 p-4 text-left transition-all ${isSelected ? 'border-blue-500 bg-blue-50' : 'border-gray-200 hover:border-blue-300'}`}>
-                <div className="flex items-start justify-between">
-                  <div>
-                    <h4 className="mb-1 font-semibold text-gray-900">{segment.name}</h4>
-                    <div className="flex items-center gap-4 text-sm text-gray-600">
-                      <span>{(segment.customerCount ?? 0).toLocaleString()} customers</span>
-                      <span>₹{Math.round((segment.totalRevenue ?? 0) / 1000)}k revenue</span>
-                    </div>
-                  </div>
-                  {isSelected && <div className="flex h-6 w-6 items-center justify-center rounded-full bg-blue-600"><Check className="h-4 w-4 text-white" /></div>}
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      )}
-      <Dialog open={createSegmentDialogOpen} onOpenChange={setCreateSegmentDialogOpen}>
-        <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Create New Segment</DialogTitle>
-          </DialogHeader>
-          <SegmentBuilder onSaved={handleSegmentCreated} />
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }
@@ -1171,18 +1069,14 @@ function StepSchedule({ campaignData, setCampaignData }: { campaignData: Campaig
    Step 5 — Review
    ═══════════════════════════════════════════ */
 function StepReview({
-  audience,
-  audienceError,
+  count,
   campaignData,
-  selectedSegments,
-  estimatedReach,
+  segments,
   availableTriggerEvents,
 }: {
-  audience: AudienceCheck | null;
-  audienceError: string | null;
+  count: AudienceCount;
   campaignData: CampaignFormData;
-  selectedSegments: CustomerSegment[];
-  estimatedReach: number;
+  segments: CustomerSegment[];
   availableTriggerEvents: typeof TRIGGER_EVENTS;
 }) {
   const [template, setTemplate] = useState<WhatsAppTemplate | null>(null);
@@ -1219,15 +1113,7 @@ function StepReview({
           { label: 'Type', value: typeLabel(campaignData.type) },
           ...(campaignData.labels.length > 0 ? [{ label: 'Labels', value: campaignData.labels.join(', ') }] : []),
         ]} />
-        <ReviewCard title="Audience" icon={<Users className="h-5 w-5 text-purple-600" />} items={[
-          { label: 'Segments', value: `${campaignData.segmentIds.length} selected` },
-          ...(audience ? [
-            { label: 'Will be messaged', value: audience.willSend.toLocaleString() },
-            { label: 'Skipped: opted out', value: audience.optedOut.toLocaleString() },
-            { label: 'Skipped: no valid number', value: audience.noPhone.toLocaleString() },
-            ...(audience.duplicates ? [{ label: 'Skipped: repeated number', value: audience.duplicates.toLocaleString() }] : []),
-          ] : [{ label: 'Will be messaged', value: audienceError ? `About ${estimatedReach.toLocaleString()} (${audienceError})` : 'Counting…' }]),
-        ]} />
+        <AudienceCounts audience={campaignData.audience} count={count} segmentNames={Object.fromEntries(segments.map(segment => [segment.id, segment.name]))} />
         {template ? (
           <div className="rounded-xl border-2 border-gray-200 bg-white p-6 md:row-span-2">
             <h5 className="mb-4 flex items-center gap-2 font-semibold text-gray-900"><MessageSquare className="h-5 w-5 text-green-600" />Message</h5>
@@ -1294,13 +1180,6 @@ function StepReview({
         ]} />
       )}
 
-      {/* Segment list */}
-      <div className="rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm text-gray-600">
-        <h4 className="mb-2 font-semibold text-gray-900">Selected Segments</h4>
-        <ul className="list-disc space-y-1 pl-5">
-          {selectedSegments.map(seg => <li key={seg.id}>{seg.name} — {(seg.customerCount ?? 0).toLocaleString()} customers</li>)}
-        </ul>
-      </div>
     </div>
   );
 }
@@ -1353,15 +1232,6 @@ function FollowUpSection({ campaignData, setCampaignData }: { campaignData: Camp
 /* ═══════════════════════════════════════════
    Shared UI Components
    ═══════════════════════════════════════════ */
-function AudienceStat({ label, value, accent }: { label: string; value: string; accent?: boolean }) {
-  return (
-    <div className={`rounded-xl border-2 p-4 ${accent ? 'border-blue-200 bg-blue-50' : 'border-gray-200 bg-white'}`}>
-      <div className="text-sm text-gray-600">{label}</div>
-      <div className={`text-2xl font-bold ${accent ? 'text-blue-600' : 'text-gray-900'}`}>{value}</div>
-    </div>
-  );
-}
-
 function ReviewCard({ title, icon, items, content }: { title: string; icon: React.ReactNode; items?: Array<{ label: string; value: string }>; content?: string }) {
   return (
     <div className="rounded-xl border-2 border-gray-200 bg-white p-6">
