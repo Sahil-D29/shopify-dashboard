@@ -80,7 +80,9 @@ function SettingsContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const { currentStore, stores, refreshStores, switchStore } = useTenant();
-  const { featureFlags } = useAppConfig();
+  const { featureFlags, isLoading: appConfigLoading } = useAppConfig();
+  // Super Admin > Sidebar visibility. Hidden until known, so it never flashes up.
+  const showManualWhatsApp = !appConfigLoading && !featureFlags.disabledItems.includes('settings_whatsapp_manual');
   const [activeSection, setActiveSection] = useState('shop');
   const [activeTab, setActiveTab] = useState('shopify');
   const [hasAccess, setHasAccess] = useState<boolean | null>(null);
@@ -1062,6 +1064,7 @@ function SettingsContent() {
                   </div>
                 )}
 
+                {showManualWhatsApp && (<>
                 <div className="relative">
                   <div className="absolute inset-0 flex items-center">
                     <div className="w-full border-t border-gray-300" />
@@ -1175,6 +1178,8 @@ function SettingsContent() {
                   </div>
                 </div>
 
+                </>)}
+
                 {whatsappConfig.connectedPhoneNumber && (
                   <div className="flex items-center gap-2 p-3 bg-green-50 border border-green-200 rounded-md">
                     <Phone className="h-4 w-4 text-green-600" />
@@ -1191,6 +1196,7 @@ function SettingsContent() {
                   </div>
                 )}
 
+                {showManualWhatsApp && (
                 <div className="flex min-w-0 flex-col gap-3 pt-6 sm:flex-row sm:items-center sm:gap-4">
                   <button
                     onClick={handleWaTest}
@@ -1230,6 +1236,7 @@ function SettingsContent() {
                     Reset
                   </button>
                 </div>
+                )}
               </div>
             </div>
           )}

@@ -178,6 +178,7 @@ const REVIEW_SAFE_DEFAULT_HIDDEN_ITEMS: SidebarItemKey[] = [
   'email_marketing',
   'flows',
   'chatbot',
+  'settings_whatsapp_manual',
   'settings_team',
   'settings_custom_events',
   'settings_api_keys',
@@ -305,7 +306,7 @@ export async function getGlobalVisibilityDisabledItems(
 
 // Items never hidden by plan gating, so a restricted plan cannot lock a user
 // out of upgrading or managing their store.
-const PLAN_GATING_ALWAYS_ON: SidebarItemKey[] = ['dashboard', 'settings', 'billing', 'sending_issues', 'media'];
+const PLAN_GATING_ALWAYS_ON: SidebarItemKey[] = ['dashboard', 'settings', 'billing', 'sending_issues', 'media', 'settings_whatsapp_manual'];
 
 /**
  * Sidebar items disabled by the store's active plan feature list. Empty list,

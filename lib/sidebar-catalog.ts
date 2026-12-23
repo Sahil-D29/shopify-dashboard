@@ -210,6 +210,15 @@ export const SIDEBAR_CATALOG = [
     routePrefixes: ['/settings/whatsapp'],
   },
   {
+    // Not a menu link: the "configure manually" form (IDs and access token) in WhatsApp settings.
+    key: 'settings_whatsapp_manual',
+    label: 'Settings - WhatsApp - Manual setup',
+    group: 'settings',
+    parentKey: 'settings_whatsapp',
+    href: '/settings?tab=whatsapp',
+    routePrefixes: [],
+  },
+  {
     key: 'settings_team',
     label: 'Settings - Team',
     group: 'settings',
