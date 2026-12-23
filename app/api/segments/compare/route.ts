@@ -62,7 +62,7 @@ export async function GET(request: NextRequest) {
     const client = await getShopifyClientAsync(request);
     let customers: ShopifyCustomer[] = [];
     try {
-      customers = await client.fetchAll<ShopifyCustomer>('customers', { limit: 250 });
+      customers = await client.fetchAll<ShopifyCustomer>('customers');
     } catch (error) {
       console.error('Error fetching customers for comparison:', error);
     }

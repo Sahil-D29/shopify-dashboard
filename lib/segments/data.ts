@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/prisma';
-import type { ShopifyClient } from '@/lib/shopify/api-helper';
+import type { ListFilters, Resource, ShopifyClient } from '@/lib/shopify/client';
 import type { ShopifyCustomer } from '@/lib/types/shopify-customer';
 import type { ShopifyOrder } from '@/lib/types/shopify-order';
 import { contactSources } from '@/lib/contacts/sources';
@@ -78,12 +78,12 @@ const SHARE_FOR = 2 * 60 * 1000;
 const FRESH_FOR = 15 * 1000;
 const downloads = new Map<string, { at: number; list: Promise<any[]> }>();
 
-function download<T>(storeId: string | undefined, client: ShopifyClient, resource: string, params: Record<string, unknown>, fresh: boolean): Promise<T[]> {
-  const run = () => client.fetchAll<T>(resource, { limit: 250, ...params }, { complete: true });
+function download<T>(storeId: string | undefined, client: ShopifyClient, resource: Resource, filters: ListFilters, fresh: boolean): Promise<T[]> {
+  const run = () => client.fetchAll<T>(resource, filters, { complete: true });
   if (!storeId) return run();
   const now = Date.now();
   for (const [key, entry] of downloads) if (now - entry.at > SHARE_FOR) downloads.delete(key);
-  const key = `${storeId}:${resource}:${JSON.stringify(params)}`;
+  const key = `${storeId}:${resource}:${JSON.stringify(filters)}`;
   const shared = downloads.get(key);
   if (shared && now - shared.at < (fresh ? FRESH_FOR : SHARE_FOR)) return shared.list;
   const entry = { at: now, list: run() };
@@ -238,14 +238,9 @@ export async function withContacts(storeId: string | undefined, customers: Shopi
 
 // ─── What people did ────────────────────────────────────────────────────────
 
-const ORDER_COLUMNS = [
-  'id', 'created_at', 'updated_at', 'processed_at', 'cancelled_at', 'currency', 'total_price', 'financial_status', 'fulfillment_status',
-  'payment_gateway_names', 'gateway', 'customer', 'email', 'line_items', 'discount_codes', 'shipping_lines', 'fulfillments', 'refunds', 'test',
-].join(',');
-
 /** Orders by Shopify customer id; by email only when an order has no customer. Newest first. */
 export async function loadOrders(storeId: string | undefined, client: ShopifyClient, fresh: boolean, customerId?: string): Promise<RecordIndex<ShopifyOrder>> {
-  const orders = await download<ShopifyOrder>(storeId, client, 'orders', { status: 'any', fields: ORDER_COLUMNS, ...(customerId ? { customer_id: customerId } : {}) }, fresh);
+  const orders = await download<ShopifyOrder>(storeId, client, 'orders', customerId ? { customerId } : {}, fresh);
   const index: RecordIndex<ShopifyOrder> = new Map();
   const newestFirst = [...orders].sort((a, b) => (time(b.created_at) ?? 0) - (time(a.created_at) ?? 0));
   for (const order of newestFirst) {
@@ -320,7 +315,7 @@ export async function loadCarts(storeId: string | undefined, client: ShopifyClie
 export type ProductDetails = { type: string; tags: string[]; vendor: string; title: string; price: number };
 
 export async function loadProducts(storeId: string | undefined, client: ShopifyClient): Promise<Map<string, ProductDetails>> {
-  const products = await download<Record<string, any>>(storeId, client, 'products', { fields: 'id,title,product_type,vendor,tags,variants' }, false);
+  const products = await download<Record<string, any>>(storeId, client, 'products', {}, false);
   return new Map(products.map(product => [String(product.id), {
     type: String(product.product_type ?? ''),
     tags: splitTags(product.tags),
@@ -331,7 +326,7 @@ export async function loadProducts(storeId: string | undefined, client: ShopifyC
 }
 
 export async function loadCollections(storeId: string | undefined, client: ShopifyClient, ids: string[]): Promise<Map<string, Set<string>>> {
-  const lists = await Promise.all(ids.map(id => download<{ id: number }>(storeId, client, 'products', { collection_id: id, fields: 'id' }, false)));
+  const lists = await Promise.all(ids.map(id => download<{ id: number }>(storeId, client, 'product_ids', { collectionId: id }, false)));
   return new Map(ids.map((id, i) => [id, new Set(lists[i].map(product => String(product.id)))]));
 }
 

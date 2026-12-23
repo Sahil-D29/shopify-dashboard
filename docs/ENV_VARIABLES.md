@@ -64,7 +64,6 @@ You already have these; keep them.
 | **NEXT_PUBLIC_SHOPIFY_APP_STORE_URL** | After the listing is live | App Store listing link for the Install from Shopify button. Until it is set, merchants are told to open DorZa from their Shopify admin. Needs a rebuild. |
 | **SHOPIFY_SCOPES** | No | Comma-separated scopes, e.g. `read_products,write_products,read_orders,read_customers,write_customers,read_checkouts,write_script_tags`. App has defaults if unset. |
 | **SHOPIFY_WEBHOOK_SECRET** | For webhooks | From Shopify when you register the webhook URL; used to verify `/api/webhooks/shopify` |
-| **SHOPIFY_API_VERSION** | No | e.g. `2024-10`. Optional; app has default. |
 | **SHOPIFY_STORE_URL** / **SHOPIFY_STORE_DOMAIN** | Dev/single-store | Your dev store, e.g. `your-store.myshopify.com` |
 | **SHOPIFY_ACCESS_TOKEN** / **SHOPIFY_ADMIN_TOKEN** | Dev/single-store | Store’s Admin API token (for dev or single-store use). In production, tokens usually come from DB after OAuth. |
 

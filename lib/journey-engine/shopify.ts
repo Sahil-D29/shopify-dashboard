@@ -3,7 +3,7 @@ import { journeyShopifyClient } from './store-client';
 import { sendTemplate } from '@/lib/whatsapp/template-send';
 import { errorIssues, type SendIssue } from '@/lib/whatsapp/issues';
 import type { TemplateInput } from '@/lib/whatsapp/template-payload';
-import { type ShopifyCustomerResponse, type ShopifyOrderListResponse } from '@/lib/shopify/client';
+import type { ShopifyOrderListResponse } from '@/lib/shopify/client';
 import { readJsonFile, writeJsonFile } from '@/lib/utils/json-storage';
 import type { ShopifyCustomer } from '@/lib/types/shopify-customer';
 import type { WhatsAppTemplateComponent } from '@/lib/types/whatsapp-config';
@@ -34,16 +34,7 @@ export async function getCustomerOrders(customerId: string, storeId?: string) {
 export async function addCustomerTag(customerId: string, tagName: string, storeId?: string) {
   if (!customerId || !tagName) return;
   try {
-    const customerRes: ShopifyCustomerResponse = await (await journeyShopifyClient(storeId)).getCustomer(customerId);
-    const customer = customerRes?.customer;
-    const tags = customer?.tags ? String(customer.tags).split(',').map(tag => tag.trim()) : [];
-    if (!tags.includes(tagName)) {
-      tags.push(tagName);
-      await (await journeyShopifyClient(storeId)).request(`/customers/${customerId}.json`, {
-        method: 'PUT',
-        body: JSON.stringify({ customer: { id: customerId, tags: tags.join(', ') } }),
-      });
-    }
+    await (await journeyShopifyClient(storeId)).addCustomerTags(customerId, [tagName]);
   } catch (error) {
     console.error('[journey-engine] Failed to add customer tag', customerId, tagName, error);
   }
@@ -52,16 +43,8 @@ export async function addCustomerTag(customerId: string, tagName: string, storeI
 export async function updateCustomerMetafield(customerId: string, key: string, value: string, storeId?: string) {
   if (!customerId || !key) return;
   try {
-    await (await journeyShopifyClient(storeId)).request(`/customers/${customerId}/metafields.json`, {
-      method: 'POST',
-      body: JSON.stringify({
-        metafield: {
-          namespace: 'journey_builder',
-          key,
-          type: 'single_line_text_field',
-          value,
-        },
-      }),
+    await (await journeyShopifyClient(storeId)).setCustomerMetafield(customerId, {
+      namespace: 'journey_builder', key, type: 'single_line_text_field', value,
     });
   } catch (error) {
     console.error('[journey-engine] Failed to update customer metafield', customerId, key, error);

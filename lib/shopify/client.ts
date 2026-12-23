@@ -1,9 +1,11 @@
 import type { ShopifyCustomer } from '@/lib/types/shopify-customer';
-
-const SHOPIFY_API_VERSION = process.env.SHOPIFY_API_VERSION || '2026-07';
+import { SHOPIFY_API_VERSION } from './api-version';
+import {
+  bulkQuery, gid, LINE_ITEM_FIELDS, listQuery, mapCustomer, parseBulk, RESOURCES, searchQuery,
+  type ListFilters, type Resource,
+} from './resources';
 
 interface ShopifyConfig {
-  apiVersion?: string;
   shop: string;
   accessToken: string;
 }
@@ -51,370 +53,388 @@ export interface ShopifyCustomerListResponse {
   customers?: ShopifyCustomer[];
 }
 
-/**
- * Cursor of the next page. From page 2 on, Shopify's Link header lists rel="previous"
- * first, so the link must be picked by its rel, not by position.
- */
-export function nextPageInfo(link: string | null): string | undefined {
-  const next = link?.split(',').find(part => /rel="?next"?/.test(part));
-  const match = next?.match(/[?&]page_info=([^&>]+)/);
-  return match ? decodeURIComponent(match[1]) : undefined;
+interface GraphqlError {
+  message: string;
+  path?: Array<string | number>;
+  extensions?: { code?: string };
+}
+
+interface GraphqlCost {
+  requestedQueryCost?: number;
+  throttleStatus?: { currentlyAvailable: number; restoreRate: number };
+}
+
+interface GraphqlResult<T> {
+  data: T;
+  cost?: GraphqlCost;
+  /** Fields Shopify left out because this app, or the store's plan, may not read them. */
+  denied: string[];
+}
+
+export interface FetchAllOptions {
+  /** A list that can't be finished is an error instead of a silently shorter list. */
+  complete?: boolean;
+  /** Stop after this many. */
+  max?: number;
+  /** Newest first (by creation date). */
+  newest?: boolean;
+}
+
+/** A query that asks for too much at once; the same query with a smaller page can succeed. */
+class TooLargeError extends Error {}
+
+const REQUEST_TIMEOUT_MS = 30_000;
+const MAX_RETRIES = 5;
+/** Longer lists are exported in one go: paging is limited to about 100 cost points a second. */
+const BULK_FROM = 500;
+const BULK_POLL_MS = 1_500;
+
+const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+const DISCOUNTS_QUERY = `query DorzaDiscountCodes($first: Int!) {
+  discountNodes(first: $first, query: "method:code") {
+    nodes { discount {
+      __typename
+      ... on DiscountCodeBasic {
+        title codes(first: 10) { nodes { code } }
+        customerGets { value { __typename ... on DiscountPercentage { percentage } ... on DiscountAmount { amount { amount } } } }
+      }
+      ... on DiscountCodeBxgy { title codes(first: 10) { nodes { code } } }
+      ... on DiscountCodeFreeShipping { title codes(first: 10) { nodes { code } } }
+      ... on DiscountCodeApp { title codes(first: 10) { nodes { code } } }
+    } }
+  }
+}`;
+
+export interface DiscountCodeSummary {
+  code: string;
+  title: string;
+  percentage?: number;
+  amount?: number;
+}
+
+export interface NewCustomer {
+  first_name?: string;
+  last_name?: string;
+  email?: string;
+  phone?: string;
+  note?: string;
+  accepts_marketing?: boolean;
+  tags?: string[] | string;
+  addresses?: Array<{ address1?: string; city?: string; province?: string; zip?: string; country?: string }>;
 }
 
 class ShopifyClient {
   private config: ShopifyConfig;
-  private baseUrl: string;
   private tokenProvider?: () => Promise<string>;
 
   constructor(config?: ShopifyConfig) {
     if (config) {
-      this.config = config;
+      this.config = { ...config };
     } else {
       this.config = {
         shop: process.env.SHOPIFY_STORE_URL || process.env.SHOPIFY_SHOP_URL || '',
-        accessToken: '', // Will be resolved lazily via Client Credentials Grant
+        accessToken: '', // Resolved on first use through the Client Credentials Grant
       };
-      // Use dynamic token provider when no explicit config is given
       this.tokenProvider = async () => {
         const { getClientCredentialsToken } = await import('./cc-token-provider');
         return getClientCredentialsToken();
       };
     }
 
-    // Remove https:// and .myshopify.com if present
-    let shop = this.config.shop.replace(/^https?:\/\//, '').replace(/\.myshopify\.com$/, '');
-    if (!shop.includes('.')) {
-      shop = `${shop}.myshopify.com`;
-    }
-
-    this.config.shop = shop;
-    this.baseUrl = `https://${this.config.shop}/admin/api/${config?.apiVersion ?? SHOPIFY_API_VERSION}`;
+    const shop = this.config.shop.replace(/^https?:\/\//, '').replace(/\/$/, '');
+    this.config.shop = shop && !shop.includes('.') ? `${shop}.myshopify.com` : shop;
   }
 
-  async requestRaw(endpoint: string, options: RequestInit = {}, _attempt = 0): Promise<Response> {
-    // Resolve token lazily via Client Credentials Grant if no static token was provided
+  /** One request, repeated while Shopify asks us to slow down. A throttled query was not run, so repeating it is safe. */
+  private async send<T>(query: string, variables: Record<string, unknown>, allowDenied: boolean): Promise<GraphqlResult<T>> {
     if (this.tokenProvider && !this.config.accessToken) {
       try {
         this.config.accessToken = await this.tokenProvider();
-      } catch (err) {
-        console.error('❌ Shopify Client: Failed to fetch dynamic token:', err);
+      } catch (error) {
+        console.error('[Shopify] Could not get a token:', error instanceof Error ? error.message : error);
       }
     }
-
-    // Validate configuration before making request
-    if (!this.config || !this.config.shop || !this.config.accessToken) {
-      const error = 'Shopify configuration not found. Please configure your store in Settings.';
-      console.error('❌ Shopify Client Error:', error, {
-        hasConfig: !!this.config,
-        hasShop: !!this.config?.shop,
-        hasAccessToken: !!this.config?.accessToken,
-      });
-      throw new Error(error);
+    if (!this.config.shop || !this.config.accessToken) {
+      throw new Error('Shopify configuration not found. Please configure your store in Settings.');
     }
 
-    const url = `${this.baseUrl}${endpoint}`;
-    console.log('🔗 Shopify API Request:', {
-      method: options.method || 'GET',
-      url,
-      shop: this.config.shop,
-      hasAccessToken: !!this.config.accessToken,
-    });
-    
-    // Hard timeout so a stalled Shopify API can never hang a request (and the caller's
-    // route) indefinitely. 15s is generous for a single Admin API page.
-    const REQUEST_TIMEOUT_MS = 15000;
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-    try {
+    for (let attempt = 0; ; attempt++) {
       let response: Response;
       try {
-        response = await fetch(url, {
-          ...options,
-          signal: controller.signal,
-          headers: {
-            'X-Shopify-Access-Token': this.config.accessToken,
-            'Content-Type': 'application/json',
-            ...options.headers,
-          },
+        response = await fetch(`https://${this.config.shop}/admin/api/${SHOPIFY_API_VERSION}/graphql.json`, {
+          method: 'POST',
+          headers: { 'X-Shopify-Access-Token': this.config.accessToken, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query, variables }),
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         });
-      } catch (fetchErr) {
-        if (fetchErr instanceof Error && fetchErr.name === 'AbortError') {
-          const error = `Shopify request timed out after ${REQUEST_TIMEOUT_MS / 1000}s (${url}).`;
-          console.error('⏱️ Shopify timeout:', error);
-          throw new Error(error);
+      } catch (error) {
+        if (error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name)) {
+          throw new TooLargeError(`Shopify request timed out after ${REQUEST_TIMEOUT_MS / 1000}s.`);
         }
-        throw fetchErr;
-      } finally {
-        clearTimeout(timeoutId);
+        throw new Error(`Failed to connect to Shopify API: ${error instanceof Error ? error.message : String(error)}`);
       }
 
-      console.log('📡 Shopify API Response:', {
-        status: response.status,
-        statusText: response.statusText,
-        ok: response.ok,
-        url,
-      });
-
-      if (!response.ok) {
-        let errorText = '';
-        let errorData = null;
-        
-        try {
-          errorText = await response.text();
-          console.error('❌ Shopify API Error Response:', {
-            status: response.status,
-            statusText: response.statusText,
-            url,
-            body: errorText,
-          });
-          
-          // Try to parse as JSON
-          try {
-            errorData = JSON.parse(errorText);
-            console.error('❌ Parsed Shopify error:', errorData);
-          } catch {
-            // Not JSON, use text as is
-          }
-        } catch (textError) {
-          console.error('❌ Failed to read Shopify error response:', textError);
+      if (response.status === 401 || response.status === 403) {
+        if (this.tokenProvider) {
+          const { clearCachedToken } = await import('./cc-token-provider');
+          clearCachedToken(this.config.shop);
+          this.config.accessToken = '';
         }
-        
-        // Handle rate limiting (429) — wait (respecting Retry-After) and retry a few times.
-        if (response.status === 429) {
-          const MAX_RATE_LIMIT_RETRIES = 3;
-          const retryAfter = Number(response.headers.get('Retry-After')) || 2;
-          if (_attempt < MAX_RATE_LIMIT_RETRIES) {
-            const waitMs = Math.min(Math.max(retryAfter, 1) * 1000, 5000);
-            console.warn(`⏳ Shopify 429 — retry ${_attempt + 1}/${MAX_RATE_LIMIT_RETRIES} in ${waitMs}ms (${url})`);
-            await new Promise((r) => setTimeout(r, waitMs));
-            return this.requestRaw(endpoint, options, _attempt + 1);
-          }
-          const error = 'Shopify API rate limit exceeded. Please try again in a moment.';
-          console.error('⏱️ Rate limit error (retries exhausted):', error);
-          throw new Error(error);
-        }
-        
-        // Provide helpful error message for authentication errors
-        if (response.status === 401 || response.status === 403) {
-          // If using dynamic tokens, clear cache so next request fetches a fresh one
-          if (this.tokenProvider) {
-            const { clearCachedToken } = await import('./cc-token-provider');
-            clearCachedToken(this.config.shop);
-            this.config.accessToken = ''; // Force re-fetch on next call
-          }
-          const error = 'Invalid Shopify credentials. Please reconfigure your store in Settings.';
-          console.error('🔒 Authentication error:', error);
-          throw new Error(error);
-        }
-        
-        // Extract error message from Shopify response if available
-        let errorMessage = errorText || `${response.status} ${response.statusText}`;
-        if (errorData?.errors) {
-          if (typeof errorData.errors === 'string') {
-            errorMessage = errorData.errors;
-          } else if (Array.isArray(errorData.errors)) {
-            errorMessage = errorData.errors.join(', ');
-          } else if (typeof errorData.errors === 'object') {
-            // Handle { "base": ["msg"], "field": ["msg"] } format
-            errorMessage = Object.entries(errorData.errors)
-              .map(([key, val]) => `${key}: ${Array.isArray(val) ? val.join(', ') : String(val)}`)
-              .join('; ');
-          }
-        } else if (errorData?.error) {
-          errorMessage = typeof errorData.error === 'string' ? errorData.error : JSON.stringify(errorData.error);
-        }
-        
-        const error = `Shopify API Error: ${response.status} ${response.statusText} - ${errorMessage}`;
-        console.error('❌ Shopify API Error:', error);
-        throw new Error(error);
+        throw new Error('Invalid Shopify credentials. Please reconnect your store in Settings.');
       }
 
-      return response;
-    } catch (error) {
-      // Re-throw if it's already our formatted error
-      if (error instanceof Error && error.message.includes('Shopify')) {
-        throw error;
+      const body: any = await response.json().catch(() => ({}));
+      const errors: GraphqlError[] = Array.isArray(body.errors) ? body.errors : body.errors ? [{ message: String(body.errors) }] : [];
+      const codes = errors.map(error => error.extensions?.code);
+      const cost: GraphqlCost | undefined = body.extensions?.cost;
+
+      if (response.status === 429 || codes.includes('THROTTLED')) {
+        if (attempt >= MAX_RETRIES) throw new Error('Shopify API rate limit exceeded. Please try again in a moment.');
+        const status = cost?.throttleStatus;
+        const missing = (cost?.requestedQueryCost ?? 0) - (status?.currentlyAvailable ?? 0);
+        const seconds = status?.restoreRate && missing > 0 ? missing / status.restoreRate : Number(response.headers.get('Retry-After')) || 2;
+        await wait(Math.min(Math.max(seconds, 0.5), 10) * 1000);
+        continue;
       }
-      
-      // Handle network errors
-      console.error('❌ Network error calling Shopify API:', {
-        error,
-        message: error instanceof Error ? error.message : String(error),
-        url,
-      });
-      
-      throw new Error(`Failed to connect to Shopify API: ${error instanceof Error ? error.message : String(error)}`);
+      if (response.status >= 500 || codes.includes('MAX_COST_EXCEEDED') || codes.includes('INTERNAL_SERVER_ERROR')) {
+        throw new TooLargeError(`Shopify API Error: ${errors[0]?.message ?? `HTTP ${response.status}`}`);
+      }
+
+      const denied = errors.flatMap(({ path }) => path?.findLast((part): part is string => typeof part === 'string') ?? []);
+      const onlyDenied = errors.length > 0 && codes.every(code => code === 'ACCESS_DENIED');
+      const usable = body.data && Object.values(body.data).some(value => value !== null);
+      if (!response.ok || !body.data || (errors.length && !(allowDenied && onlyDenied && usable))) {
+        const message = [...new Set(errors.map(error => error.message))].slice(0, 3).join('; ') || `HTTP ${response.status}`;
+        throw new Error(`Shopify API Error: ${message}`);
+      }
+      return { data: body.data as T, cost, denied };
     }
   }
 
-  async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-    const res = await this.requestRaw(endpoint, options);
-    return res.json();
+  /** Runs any query or mutation. Every error is thrown, including fields the app may not read. */
+  async graphql<T = any>(query: string, variables: Record<string, unknown> = {}): Promise<T> {
+    return (await this.send<T>(query, variables, false)).data;
   }
 
-  async getCustomers(params?: {
-    limit?: number;
-    since_id?: string;
-    page_info?: string;
-    created_at_min?: string;
-    created_at_max?: string;
-    updated_at_min?: string;
-    updated_at_max?: string;
-    fields?: string;
-  }) {
-    const query = new URLSearchParams();
-    query.set('limit', String(params?.limit ?? 250));
-    if (params?.since_id) query.set('since_id', params.since_id);
-    if (params?.page_info) query.set('page_info', params.page_info);
-    if (params?.created_at_min) query.set('created_at_min', params.created_at_min);
-    if (params?.created_at_max) query.set('created_at_max', params.created_at_max);
-    if (params?.updated_at_min) query.set('updated_at_min', params.updated_at_min);
-    if (params?.updated_at_max) query.set('updated_at_max', params.updated_at_max);
-    if (params?.fields) query.set('fields', params.fields);
-    return this.request<ShopifyCustomerListResponse>(`/customers.json?${query}`);
+  /** A mutation whose `userErrors` are thrown too. */
+  private async mutate<T = any>(name: string, query: string, variables: Record<string, unknown>): Promise<T> {
+    const result = (await this.graphql<Record<string, any>>(query, variables))[name];
+    const problem = result?.userErrors?.[0];
+    if (problem) throw new Error(problem.message);
+    return result as T;
   }
 
-  async getOrders(params?: {
-    limit?: number;
-    status?: string;
-    financial_status?: string;
-    fulfillment_status?: string;
-    processed_at_min?: string;
-    processed_at_max?: string;
-    page_info?: string;
-    fields?: string;
-    order?: string; // sort
-  }) {
-    const query = new URLSearchParams();
-    query.set('limit', String(params?.limit ?? 250));
-    query.set('status', params?.status ?? 'any');
-    if (params?.financial_status) query.set('financial_status', params.financial_status);
-    if (params?.fulfillment_status) query.set('fulfillment_status', params.fulfillment_status);
-    if (params?.processed_at_min) query.set('processed_at_min', params.processed_at_min);
-    if (params?.processed_at_max) query.set('processed_at_max', params.processed_at_max);
-    if (params?.page_info) query.set('page_info', params.page_info);
-    if (params?.fields) query.set('fields', params.fields);
-    if (params?.order) query.set('order', params.order);
-    return this.request(`/orders.json?${query}`);
+  /** Pages of a list, so long lists can be saved as they arrive. */
+  async *pages<T = unknown>(resource: Resource, filters: ListFilters = {}, options: { max?: number; newest?: boolean } = {}): AsyncGenerator<T[]> {
+    const definition = RESOURCES[resource];
+    const search = searchQuery(resource, filters);
+    const hidden = new Set<string>();
+    let size = definition.pageSize;
+    let after: string | null = null;
+    let left = options.max ?? Infinity;
+    let failures = 0;
+
+    while (left > 0) {
+      const first = Math.min(size, left);
+      let page: GraphqlResult<Record<string, any>>;
+      try {
+        page = await this.send(listQuery(resource, hidden), {
+          first, after, query: search ?? null,
+          ...(definition.sortKeys && options.newest ? { sortKey: 'CREATED_AT', reverse: true } : {}),
+        }, true);
+        failures = 0;
+      } catch (error) {
+        if (!(error instanceof TooLargeError) || ++failures > 3) throw error;
+        size = Math.max(1, Math.floor(first / 4));
+        await wait(500);
+        continue;
+      }
+      const list = page.data[definition.root];
+      if (!list) throw new Error(`Shopify did not allow access to ${definition.root}.`);
+      // Asking again for fields Shopify hides only adds errors to every page.
+      page.denied.forEach(field => hidden.add(field));
+
+      if (resource === 'orders') await this.completeLineItems(list.nodes);
+      yield list.nodes.map(definition.map) as T[];
+      left -= list.nodes.length;
+      if (!list.pageInfo.hasNextPage || !list.nodes.length) return;
+      after = list.pageInfo.endCursor;
+
+      const cost = page.cost?.requestedQueryCost;
+      // Cost grows with the page size: aim for 900 of the 1,000 points one query may cost.
+      if (cost && failures === 0) size = Math.min(definition.maxPageSize, Math.max(1, Math.floor((first * 900) / cost)));
+      const status = page.cost?.throttleStatus;
+      if (cost && status && status.currentlyAvailable < cost) await wait(((cost - status.currentlyAvailable) / status.restoreRate) * 1000);
+    }
   }
 
-  async getProducts(params?: {
-    limit?: number;
-    product_type?: string;
-    vendor?: string;
-    status?: 'active' | 'archived' | 'draft';
-    fields?: string;
-    page_info?: string;
-  }) {
-    const query = new URLSearchParams();
-    query.set('limit', String(params?.limit ?? 250));
-    if (params?.product_type) query.set('product_type', params.product_type);
-    if (params?.vendor) query.set('vendor', params.vendor);
-    if (params?.status) query.set('status', params.status);
-    if (params?.fields) query.set('fields', params.fields);
-    if (params?.page_info) query.set('page_info', params.page_info);
-    return this.request(`/products.json?${query}`);
+  /** The list query carries 10 line items per order; fetch the rest for longer orders. */
+  private async completeLineItems(orders: Array<Record<string, any>>) {
+    for (const order of orders) {
+      let info = order.lineItems?.pageInfo;
+      while (info?.hasNextPage) {
+        const { data } = await this.send<any>(
+          `query DorzaOrderItems($id: ID!, $after: String) { order(id: $id) { lineItems(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { ${LINE_ITEM_FIELDS} } } } }`,
+          { id: order.id, after: info.endCursor }, true,
+        );
+        order.lineItems.nodes.push(...(data.order?.lineItems.nodes ?? []));
+        info = data.order?.lineItems.pageInfo;
+      }
+    }
   }
 
-  async getAbandonedCheckouts(params?: {
-    limit?: number;
-    status?: 'open' | 'completed' | 'recovered';
-    page_info?: string;
-    fields?: string;
-  }): Promise<ShopifyCheckoutResponse> {
-    const query = new URLSearchParams();
-    query.set('limit', String(params?.limit ?? 250));
-    if (params?.status) query.set('status', params.status);
-    if (params?.page_info) query.set('page_info', params.page_info);
-    if (params?.fields) query.set('fields', params.fields);
-    return this.request<ShopifyCheckoutResponse>(`/checkouts.json?${query}`);
-  }
-
-  // Single-resource helpers
-  async getCustomer(customerId: string): Promise<ShopifyCustomerResponse> {
-    return this.request<ShopifyCustomerResponse>(`/customers/${customerId}.json`);
-  }
-  async getCustomerOrders(customerId: string): Promise<ShopifyOrderListResponse> {
-    return this.request<ShopifyOrderListResponse>(`/customers/${customerId}/orders.json`);
-  }
-  async getOrder(orderId: string) {
-    return this.request(`/orders/${orderId}.json`);
-  }
-  async getProduct(productId: string) {
-    return this.request(`/products/${productId}.json`);
-  }
-  async getMetafields(resource: 'customers'|'orders'|'products', resourceId: string) {
-    return this.request(`/${resource}/${resourceId}/metafields.json`);
-  }
-
-  // Universal helpers
-  async fetchById<T = unknown>(resource: string, id: string | number): Promise<T> {
-    return this.request<T>(`/${resource}/${id}.json`);
-  }
-
-  async fetchNested<T = unknown>(
-    parent: string,
-    parentId: string | number,
-    child: string,
-    params?: Record<string, unknown>,
-  ): Promise<T> {
-    const query = new URLSearchParams();
-    if (params) Object.entries(params).forEach(([k, v]) => v != null && query.set(k, String(v)));
-    const qs = query.toString();
-    return this.request<T>(`/${parent}/${parentId}/${child}.json${qs ? `?${qs}` : ''}`);
-  }
-
-  /** With `complete`, a list too long to finish is an error instead of a silently shorter list. */
-  async fetchAll<T = unknown>(resource: string, params?: Record<string, unknown>, options: { complete?: boolean } = {}): Promise<T[]> {
+  /** The whole list (or the first `max`). Long lists use one of Shopify's bulk exports. */
+  async fetchAll<T = unknown>(resource: Resource, filters: ListFilters = {}, options: FetchAllOptions = {}): Promise<T[]> {
+    if (!options.max && !filters.customerId && (await this.isLong(resource, filters))) {
+      const exported = await this.exportAll<T>(resource, filters);
+      if (exported) return exported;
+    }
+    const deadline = Date.now() + (options.complete ? 180_000 : 60_000);
     const items: T[] = [];
-    let pageInfo: string | undefined = undefined;
-    // Defensive caps so pagination can never loop forever (each request is also timeout-guarded).
-    const MAX_PAGES = options.complete ? 400 : 100;
-    const DEADLINE = Date.now() + (options.complete ? 180000 : 60000); // overall budget
-    let pages = 0;
-    do {
-      if (pages++ >= MAX_PAGES || Date.now() > DEADLINE) {
+    for await (const page of this.pages<T>(resource, filters, options)) {
+      items.push(...page);
+      if (Date.now() > deadline) {
         if (options.complete) throw new Error(`Shopify took too long to return all ${resource}. Please try again.`);
-        console.warn(`[Shopify] fetchAll(${resource}) hit pagination cap (pages=${pages}) — returning partial results`);
+        console.warn(`[Shopify] ${resource}: stopped after ${items.length} because it took too long`);
         break;
       }
-      const query = new URLSearchParams();
-      const limit = params?.limit ?? 250;
-      query.set('limit', String(limit));
-      if (pageInfo) query.set('page_info', pageInfo);
-      // Shopify rejects filters next to page_info: the cursor already carries them.
-      if (params && !pageInfo) {
-        Object.entries(params).forEach(([k, v]) => {
-          if (v != null && k !== 'limit' && k !== 'page_info') query.set(k, String(v));
-        });
-      }
-
-      const res = await this.requestRaw(`/${resource}.json?${query.toString()}`);
-      const data = await res.json();
-      if (typeof data === 'object' && data !== null) {
-        const firstKey = Object.keys(data)[0];
-        const entry = firstKey ? (data as Record<string, unknown>)[firstKey] : undefined;
-        if (Array.isArray(entry)) {
-          items.push(...(entry as T[]));
-        }
-      }
-
-      // Parse Link header for next rel
-      const link = res.headers.get('link') || res.headers.get('Link');
-      pageInfo = nextPageInfo(link);
-    } while (pageInfo);
-
+    }
     return items;
   }
 
-  async fetchPaginated<T = unknown>(resource: string, limit: number = 250): Promise<T[]> {
-    return this.fetchAll<T>(resource, { limit });
+  private async isLong(resource: Resource, filters: ListFilters): Promise<boolean> {
+    const { root, countable } = RESOURCES[resource];
+    if (!countable) return false;
+    const { data } = await this.send<any>(
+      `query DorzaCount($query: String) { ${root}Count(query: $query, limit: ${BULK_FROM + 1}) { count } }`,
+      { query: searchQuery(resource, filters) ?? null }, true,
+    );
+    return (data[`${root}Count`]?.count ?? 0) > BULK_FROM;
+  }
+
+  /** Null when the export hits a field the app may not read; unlike a page, an export then returns nothing at all. */
+  private async exportAll<T>(resource: Resource, filters: ListFilters): Promise<T[] | null> {
+    const deadline = Date.now() + 240_000;
+    const { denied } = await this.send(listQuery(resource), { first: 10, after: null, query: searchQuery(resource, filters) ?? null }, true);
+    const late = () => new Error(`Shopify took too long to return all ${resource}. Please try again.`);
+    let id: string | undefined;
+    while (!id) {
+      const { bulkOperationRunQuery: started } = await this.graphql(
+        'mutation DorzaBulk($query: String!) { bulkOperationRunQuery(query: $query, groupObjects: false) { bulkOperation { id } userErrors { message code } } }',
+        { query: bulkQuery(resource, filters, denied) },
+      );
+      const problem = started.userErrors[0];
+      // Shopify runs a few exports per store at a time; wait for a free place.
+      if (problem && !['OPERATION_IN_PROGRESS', 'LIMIT_REACHED'].includes(problem.code)) throw new Error(`Shopify API Error: ${problem.message}`);
+      id = started.bulkOperation?.id;
+      if (!id) {
+        if (Date.now() > deadline) throw late();
+        await wait(3_000);
+      }
+    }
+
+    for (;;) {
+      await wait(BULK_POLL_MS);
+      const { bulkOperation: job } = await this.graphql('query DorzaBulkStatus($id: ID!) { bulkOperation(id: $id) { status errorCode url } }', { id });
+      if (job?.status === 'COMPLETED') {
+        if (!job.url) return [];
+        const file = await fetch(job.url, { signal: AbortSignal.timeout(120_000) });
+        if (!file.ok) throw new Error(`Shopify export could not be downloaded (HTTP ${file.status}).`);
+        return parseBulk(resource, await file.text()) as T[];
+      }
+      if (!job || ['FAILED', 'CANCELED', 'CANCELING', 'EXPIRED'].includes(job.status)) {
+        if (job?.errorCode === 'ACCESS_DENIED') return null;
+        throw new Error(`Shopify could not export ${resource} (${job?.errorCode ?? job?.status ?? 'unknown'}).`);
+      }
+      if (Date.now() > deadline) {
+        await this.graphql('mutation DorzaBulkCancel($id: ID!) { bulkOperationCancel(id: $id) { userErrors { message } } }', { id }).catch(() => {});
+        throw late();
+      }
+    }
+  }
+
+  // ─── Convenience reads ────────────────────────────────────────────────────
+
+  async getCustomers({ limit = 250 }: { limit?: number } = {}): Promise<ShopifyCustomerListResponse> {
+    return { customers: await this.fetchAll<ShopifyCustomer>('customers', {}, { max: limit, newest: true }) };
+  }
+
+  async getProducts<T = any>({ limit = 250, status }: { limit?: number; status?: 'active' } = {}): Promise<{ products: T[] }> {
+    return { products: await this.fetchAll<T>('products', { status }, { max: limit, newest: true }) };
+  }
+
+  async getAbandonedCheckouts({ limit = 250 }: { limit?: number } = {}): Promise<ShopifyCheckoutResponse> {
+    return { checkouts: await this.fetchAll<ShopifyCheckout>('checkouts', {}, { max: limit, newest: true }) };
+  }
+
+  async getCustomer(customerId: string | number): Promise<ShopifyCustomerResponse> {
+    const query = `query DorzaCustomer($id: ID!) { customer(id: $id) { ${RESOURCES.customers.fields(false)} } }`;
+    const { data } = await this.send<any>(query, { id: gid('Customer', customerId) }, true);
+    return { customer: data.customer ? (mapCustomer(data.customer) as ShopifyCustomer) : null };
+  }
+
+  /** The customer's latest open orders (not archived or cancelled), as Shopify's customer orders list always was. */
+  async getCustomerOrders(customerId: string | number): Promise<ShopifyOrderListResponse> {
+    return { orders: await this.fetchAll<ShopifyOrder>('orders', { customerId, status: 'open' }, { max: 50, newest: true }) };
+  }
+
+  async getProductValues(kind: 'productTags' | 'productTypes' | 'productVendors'): Promise<string[]> {
+    const data = await this.graphql(`query DorzaProductValues { ${kind}(first: 250) { nodes } }`);
+    return data[kind].nodes.filter(Boolean);
+  }
+
+  async getShopMetafields(limit: number): Promise<Array<{ id: string; namespace: string; key: string; type: string }>> {
+    const data = await this.graphql('query DorzaShopMetafields($first: Int!) { shop { metafields(first: $first) { nodes { id namespace key type } } } }', { first: Math.min(limit, 250) });
+    return data.shop.metafields.nodes;
+  }
+
+  async getDiscountCodes(): Promise<DiscountCodeSummary[]> {
+    const data = await this.graphql(DISCOUNTS_QUERY, { first: 50 });
+    return data.discountNodes.nodes.flatMap(({ discount }: any) => {
+      const value = discount?.customerGets?.value;
+      return (discount?.codes?.nodes ?? []).map(({ code }: { code: string }) => ({
+        code, title: discount.title,
+        ...(value?.percentage != null ? { percentage: value.percentage * 100 } : {}),
+        ...(value?.amount?.amount != null ? { amount: Number(value.amount.amount) } : {}),
+      }));
+    });
+  }
+
+  // ─── Writes ───────────────────────────────────────────────────────────────
+
+  async createCustomer(customer: NewCustomer): Promise<{ id: number; first_name: string | null; last_name: string | null }> {
+    const blank = <T extends object>(value: T) => Object.fromEntries(Object.entries(value).filter(([, item]) => item != null && item !== '')) as Partial<T>;
+    const tags = Array.isArray(customer.tags) ? customer.tags : (customer.tags ?? '').split(',').map(tag => tag.trim()).filter(Boolean);
+    const result = await this.mutate('customerCreate',
+      'mutation DorzaCustomerCreate($input: CustomerInput!) { customerCreate(input: $input) { customer { id firstName lastName } userErrors { field message } } }',
+      {
+        input: {
+          ...blank({ firstName: customer.first_name, lastName: customer.last_name, email: customer.email, phone: customer.phone, note: customer.note }),
+          ...(tags.length ? { tags } : {}),
+          ...(customer.addresses?.length
+            ? { addresses: customer.addresses.map(({ address1, city, province, zip, country }) => blank({ address1, city, province, zip, country })) }
+            : {}),
+          ...(customer.accepts_marketing && customer.email
+            ? { emailMarketingConsent: { marketingState: 'SUBSCRIBED', marketingOptInLevel: 'SINGLE_OPT_IN' } }
+            : {}),
+        },
+      });
+    const created = mapCustomer(result.customer);
+    return { id: created.id, first_name: created.first_name, last_name: created.last_name };
+  }
+
+  /** Adds tags and keeps the ones the customer already has. */
+  async addCustomerTags(customerId: string | number, tags: string[]): Promise<void> {
+    await this.mutate('tagsAdd', 'mutation DorzaTagsAdd($id: ID!, $tags: [String!]!) { tagsAdd(id: $id, tags: $tags) { userErrors { field message } } }',
+      { id: gid('Customer', customerId), tags });
+  }
+
+  async setCustomerMetafield(customerId: string | number, field: { namespace: string; key: string; type: string; value: string }): Promise<void> {
+    await this.mutate('metafieldsSet', 'mutation DorzaMetafieldsSet($metafields: [MetafieldsSetInput!]!) { metafieldsSet(metafields: $metafields) { userErrors { field message } } }',
+      { metafields: [{ ...field, ownerId: gid('Customer', customerId) }] });
   }
 }
 
-// Export the class for dynamic instantiation
 export { ShopifyClient };
-
-// Keep default instance for backward compatibility (uses env vars)
-export const shopifyClient = new ShopifyClient();
-
+export type { ListFilters, Resource };

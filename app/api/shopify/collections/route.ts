@@ -11,17 +11,7 @@ export async function GET(request: NextRequest) {
 
     const client = await getShopifyClientAsync(request);
     
-    // Fetch collections (both custom and smart collections)
-    const [customCollections, smartCollections] = await Promise.all([
-      client.fetchAll('custom_collections', { limit: 250 }).catch(() => []),
-      client.fetchAll('smart_collections', { limit: 250 }).catch(() => []),
-    ]);
-    
-    // Combine and format collections
-    const allCollections = [
-      ...(Array.isArray(customCollections) ? customCollections : []),
-      ...(Array.isArray(smartCollections) ? smartCollections : []),
-    ];
+    const allCollections = await client.fetchAll('collections');
     
     let collections = allCollections.map((collection: any) => ({
       id: String(collection.id),

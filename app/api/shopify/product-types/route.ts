@@ -11,19 +11,7 @@ export async function GET(request: NextRequest) {
 
     const client = await getShopifyClientAsync(request);
     
-    // Fetch products to extract unique product types
-    const data = (await client.getProducts({ limit: 250 })) as any;
-    const products = (data.products as any[]) || [];
-    
-    // Extract unique product types
-    const typeSet = new Set<string>();
-    products.forEach(product => {
-      if (product.product_type && typeof product.product_type === 'string') {
-        typeSet.add(product.product_type);
-      }
-    });
-    
-    let types = Array.from(typeSet).map(type => ({ type }));
+    let types = (await client.getProductValues('productTypes')).map(type => ({ type }));
     
     // Filter by search query
     if (search) {

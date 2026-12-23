@@ -101,8 +101,7 @@ export async function GET(request: NextRequest) {
     const client = await getShopifyClientAsync(request);
 
     // Fetch abandoned checkouts (open status)
-    const checkoutsResponse = await client.getAbandonedCheckouts({ 
-      status: 'open',
+    const checkoutsResponse = await client.getAbandonedCheckouts({
       limit: Math.min(limit, 250) // Shopify max is 250
     });
     

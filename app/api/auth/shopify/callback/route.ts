@@ -8,11 +8,11 @@ import { prisma } from '@/lib/prisma';
 import { UserStatus, UserRole } from '@prisma/client';
 import { encryptToken } from '@/lib/shopify-token';
 import { registerWebhooks } from '@/lib/shopify-webhooks';
+import { ShopifyClient } from '@/lib/shopify/client';
 import { tokenFields } from '@/lib/shopify/expiring-token';
 
 const SHOPIFY_API_KEY = process.env.SHOPIFY_CLIENT_ID || process.env.SHOPIFY_API_KEY || '';
 const SHOPIFY_API_SECRET = process.env.SHOPIFY_CLIENT_SECRET || process.env.SHOPIFY_API_SECRET || '';
-const SHOPIFY_API_VERSION = process.env.SHOPIFY_API_VERSION || '2026-07';
 const SHOPIFY_SCOPES = [
   'read_products',
   'write_products',
@@ -166,15 +166,9 @@ export async function GET(request: NextRequest) {
     let shopName = shop.replace('.myshopify.com', '');
     let shopEmail = '';
     try {
-      const shopResponse = await fetch(
-        `https://${shop}/admin/api/${SHOPIFY_API_VERSION}/shop.json`,
-        { headers: { 'X-Shopify-Access-Token': access_token } },
-      );
-      if (shopResponse.ok) {
-        const shopData = await shopResponse.json();
-        shopName = shopData.shop?.name || shopName;
-        shopEmail = shopData.shop?.email || '';
-      }
+      const { shop: details } = await new ShopifyClient({ shop, accessToken: access_token }).graphql('query DorzaShop { shop { name email } }');
+      shopName = details.name || shopName;
+      shopEmail = details.email || '';
     } catch (e) {
       console.warn('[OAuth Callback] Failed to fetch shop info:', e);
     }

@@ -9,6 +9,7 @@ import { prisma } from '@/lib/prisma';
 import { SHOPIFY_BILLING_STORE_SELECT } from '@/lib/shopify-billing';
 import { encryptToken } from '@/lib/shopify-token';
 import { registerWebhooks } from '@/lib/shopify-webhooks';
+import { SHOPIFY_API_VERSION } from '@/lib/shopify/api-version';
 import { directConnectionBlock, parseDirectConnection } from '@/lib/shopify/direct-connection';
 import { PLACEHOLDER_TOKENS } from '@/lib/shopify/expiring-token';
 
@@ -64,8 +65,7 @@ export async function POST(request: NextRequest, { params }: Context) {
     const blocked = directConnectionBlock(store, input.shop);
     if (blocked) return NextResponse.json({ error: blocked }, { status: 409 });
 
-    const version = process.env.SHOPIFY_API_VERSION || '2026-07';
-    const check = await fetch(`https://${input.shop}/admin/api/${version}/graphql.json`, {
+    const check = await fetch(`https://${input.shop}/admin/api/${SHOPIFY_API_VERSION}/graphql.json`, {
       method: 'POST',
       headers: { 'X-Shopify-Access-Token': input.token, 'Content-Type': 'application/json' },
       body: JSON.stringify({ query: '{ shop { name } }' }),

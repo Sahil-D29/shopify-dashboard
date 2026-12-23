@@ -41,26 +41,17 @@ type ShopifyCollection = {
   updated_at?: string;
 };
 
-type ShopifyMetafield = {
-  id: number;
-  namespace: string;
-  key: string;
-  type: string;
-  description?: string;
-};
-
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
     const limit = parseLimit(searchParams.get('limit'), 24);
     const client = await getShopifyClientAsync(request);
 
-    const [productsPayload, customCollections, smartCollections, metafields] = await Promise.all([
-      client.getProducts({ limit, fields: 'id,title,handle,status,product_type,tags,vendor,images,variants' }),
-      client.fetchAll('custom_collections', { limit }),
-      client.fetchAll('smart_collections', { limit }),
-      client.fetchAll('metafields', { limit }),
-    ]) as [any, any[], any[], any[]];
+    const [productsPayload, shopCollections, metafields] = await Promise.all([
+      client.getProducts({ limit }),
+      client.fetchAll<ShopifyCollection>('collections'),
+      client.getShopMetafields(limit),
+    ]);
 
     const products = ((productsPayload?.products as any[]) || []).map((product: any) => ({
       id: product.id,
@@ -82,7 +73,7 @@ export async function GET(request: NextRequest) {
       )
     ).slice(0, 40);
 
-    const collections = [...customCollections, ...smartCollections].map((collection: ShopifyCollection) => ({
+    const collections = shopCollections.map(collection => ({
       id: collection.id,
       title: collection.title,
       handle: collection.handle,
@@ -90,12 +81,11 @@ export async function GET(request: NextRequest) {
       updatedAt: collection.updated_at,
     }));
 
-    const metafieldSummaries = (metafields as ShopifyMetafield[]).map(field => ({
+    const metafieldSummaries = metafields.map(field => ({
       id: field.id,
       namespace: field.namespace,
       key: field.key,
       type: field.type,
-      description: field.description,
     }));
 
     return NextResponse.json({

@@ -69,7 +69,7 @@ function log(logger: JourneyEngineOptions['logger'], entry: JourneyEngineLogEntr
 
 async function loadCustomers(shopifyClient: ShopifyClient): Promise<ShopifyCustomer[]> {
   try {
-    const customers = await shopifyClient.fetchAll<ShopifyCustomer>('customers', { limit: 250 });
+    const customers = await shopifyClient.fetchAll<ShopifyCustomer>('customers');
     return customers;
   } catch (error) {
     console.warn('Falling back to cached customers.json', getErrorMessage(error));
@@ -183,7 +183,7 @@ async function resolveAbandonedCartCandidates(
 ): Promise<ShopifyCustomer[]> {
   try {
     const thresholdHours = triggerNode.trigger?.hours ?? 24;
-    const response = await shopifyClient.getAbandonedCheckouts({ status: 'open', limit: 100 });
+    const response = await shopifyClient.getAbandonedCheckouts({ limit: 100 });
     const checkouts = extractCheckouts(response);
     const cutoffMs = thresholdHours * 3600000;
     const now = Date.now();

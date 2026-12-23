@@ -26,10 +26,10 @@ export async function checkoutPurchased(storeId: string, event: Record<string, a
   if (!actualToken && (!email || !Number.isFinite(since))) throw new SendValidationError([issue('PURCHASE_CHECK_UNAVAILABLE', 'This checkout needs a cart token, or email and creation time, to verify purchases.', 'triggerEvent.cart_token')]);
   const token = JSON.stringify(key);
   const query = actualToken ? `(cart_token:${token} OR checkout_token:${token})` : `email:${JSON.stringify(email)} created_at:>=${JSON.stringify(new Date(since).toISOString())}`;
-  const result = await client.request<any>('/graphql.json', { method: 'POST', body: JSON.stringify({ query: PURCHASE_QUERY, variables: { query } }) });
-  if (result.errors?.length || !Array.isArray(result.data?.orders?.nodes)) throw new Error('Purchase lookup unavailable');
+  const result = await client.graphql(PURCHASE_QUERY, { query });
+  if (!Array.isArray(result?.orders?.nodes)) throw new Error('Purchase lookup unavailable');
   // With no token, conservatively suppress reminders after any purchase by this checkout email.
-  return result.data.orders.nodes.some((order: any) => actualToken
+  return result.orders.nodes.some((order: any) => actualToken
     ? order.cartToken?.split('?')[0] === key || order.checkoutToken === key
     : order.email?.toLowerCase() === email && Date.parse(order.createdAt) >= since);
 }

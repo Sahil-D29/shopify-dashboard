@@ -7,13 +7,14 @@
  * Each automation tick reads customers ordered by updated_at from where the last one stopped,
  * so the same code does the first import and the ongoing updates.
  */
+import { SHOPIFY_API_VERSION } from './api-version';
 import crypto from 'crypto';
 import { prisma } from '@/lib/prisma';
 import { decrypt, encrypt } from '@/lib/encryption';
 import { postTokenEndpoint, type ShopifyTokenResponse } from '@/lib/shopify/expiring-token';
 import { isValidPhone, normalizePhone } from '@/lib/whatsapp/normalize-phone';
 
-const API_VERSION = '2026-07';
+const API_VERSION = SHOPIFY_API_VERSION;
 /** Access tokens last about an hour; renew when less than this is left. */
 const REFRESH_MARGIN_MS = 10 * 60 * 1000;
 const PAGE_SIZE = 250;

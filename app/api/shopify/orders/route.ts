@@ -39,10 +39,7 @@ export async function GET(request: NextRequest) {
 
     const client = await getShopifyClientAsync(request);
 
-    const orders = await client.fetchAll<ShopifyOrder>('orders', { 
-      status: 'any', 
-      limit: Math.min(limit, 250) // Shopify max is 250
-    });
+    const orders = await client.fetchAll<ShopifyOrder>('orders', {}, { max: limit, newest: true });
 
     // Sort by created_at descending (most recent first) and limit
     const sortedOrders = orders

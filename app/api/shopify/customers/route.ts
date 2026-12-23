@@ -1,7 +1,7 @@
 export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import { getShopifyClientAsync } from '@/lib/shopify/api-helper';
-import type { ShopifyCustomerResponse } from '@/lib/shopify/client';
+import type { NewCustomer, ShopifyCustomerResponse } from '@/lib/shopify/client';
 import type { ShopifyCustomer, ShopifyCustomerListResponse } from '@/lib/types/shopify-customer';
 import { cache } from '@/lib/utils/cache';
 import { requireStoreAccess } from '@/lib/tenant/api-helpers';
@@ -53,10 +53,7 @@ export async function GET(request: NextRequest) {
 
     const client = await getShopifyClientAsync(request);
 
-    const customers = await client.fetchAll<ShopifyCustomer>('customers', {
-      limit: Math.min(limit, 250),
-      fields: 'id,email,first_name,last_name,phone,orders_count,total_spent,state,verified_email,tags,addresses,created_at,updated_at,last_order_id,last_order_name',
-    });
+    const customers = await client.fetchAll<ShopifyCustomer>('customers', {}, { max: limit, newest: true });
 
     // Sort by created_at descending (most recent first) and limit
     const sortedCustomers = customers
@@ -130,28 +127,8 @@ export async function POST(request: NextRequest) {
 
     // Create customer via Shopify API
     const client = await getShopifyClientAsync(request);
-    const response = await client.requestRaw('/customers.json', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ customer: customerData }),
-    });
+    const data = { customer: await client.createCustomer(customerData as NewCustomer) };
 
-    if (!response.ok) {
-      const errorText = await response.text();
-      console.error('Shopify API error:', response.status, errorText);
-      return NextResponse.json(
-        { 
-          error: 'Failed to create customer', 
-          message: `Shopify API error: ${response.status} ${response.statusText}` 
-        },
-        { status: response.status }
-      );
-    }
-
-    const data = await response.json();
-    
     return NextResponse.json(data, { status: 201 });
   } catch (error) {
     console.error('Error creating customer:', error);

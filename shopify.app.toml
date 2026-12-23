@@ -25,7 +25,7 @@ api_version = "2026-07"
 
   # Note: app-specific webhook subscriptions (e.g. app_subscriptions/update) are
   # incompatible with use_legacy_install_flow = true. Register billing webhooks
-  # per-shop via REST API in the OAuth callback if needed. For now, billing
+  # per shop in the OAuth callback (lib/shopify-webhooks.ts). For now, billing
   # status is verified via the Shopify confirmation callback at
   # /api/billing/shopify-confirm.
 

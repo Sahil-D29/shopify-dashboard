@@ -7,7 +7,10 @@ Full Shopify integration for store management: OAuth authentication, product/ord
 | File | Purpose |
 |------|---------|
 | `lib/shopify.ts` | OAuth flow (install URL, callback, token exchange), webhook verification |
-| `lib/shopify-api.ts` | REST/GraphQL API wrapper with token management |
+| `lib/shopify/client.ts` | Admin GraphQL client: throttling, paging, bulk exports, writes |
+| `lib/shopify/resources.ts` | List queries and the mapping to the field names the app uses |
+| `lib/shopify/api-version.ts` | The one Admin API version used everywhere. The REST Admin API is not used |
+| `lib/shopify-api.ts` | GraphQL wrapper used by billing |
 | `lib/encryption.ts` | Encrypts/decrypts Shopify access tokens |
 | `app/api/auth/shopify/route.ts` | Initiates Shopify OAuth |
 | `app/api/auth/shopify/callback/route.ts` | Handles OAuth callback + token storage |
@@ -35,14 +38,12 @@ Full Shopify integration for store management: OAuth authentication, product/ord
 | `/api/shopify/collections` | GET | Product collections |
 | `/api/shopify/checkouts` | GET | Abandoned checkouts |
 | `/api/shopify/discount-codes` | GET | Discount codes (mock data - TODO) |
-| `/api/shopify/locations` | GET | Store locations |
 | `/api/shopify/customer-tags` | GET | Customer tags |
 | `/api/shopify/product-types` | GET | Product types |
 | `/api/shopify/vendors` | GET | Product vendors |
 | `/api/shopify/tags` | GET | Product tags |
 | `/api/shopify/catalog` | GET | Full product catalog |
 | `/api/shopify/test-connection` | GET | Verify API connectivity |
-| `/api/shopify/analytics/*` | GET | Sales/order analytics |
 
 ## Webhook Handling
 `/api/webhooks/shopify` — verifies HMAC-SHA256 signature then processes:
@@ -71,7 +72,6 @@ lib/types/shopify-location.ts
 ```
 SHOPIFY_API_KEY=           # Partner Dashboard app API key
 SHOPIFY_API_SECRET=        # Partner Dashboard app secret
-SHOPIFY_API_VERSION=       # API version (default: 2024-10)
 SHOPIFY_WEBHOOK_SECRET=    # Webhook HMAC verification secret
 SHOPIFY_STORE_URL=         # Default store URL (optional)
 SHOPIFY_ACCESS_TOKEN=      # Default access token (optional)

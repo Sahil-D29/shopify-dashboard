@@ -2,7 +2,6 @@ export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import type { ShopifyCustomer } from '@/lib/types/shopify-customer';
 import type { Customer } from '@/lib/types/customer';
-import type { ShopifyOrder } from '@/lib/shopify/client';
 import { getShopifyClientAsync, StoreNotConnectedError } from '@/lib/shopify/api-helper';
 import { cache } from '@/lib/utils/cache';
 import { readJsonFile, writeJsonFile } from '@/lib/utils/json-storage';
@@ -90,7 +89,6 @@ const toOptionalNumber = (value: unknown): number | undefined => {
 
 const formatShopifyCustomer = (
   customer: ShopifyCustomer,
-  lastOrderMap: Map<number, string>,
 ): CustomerSummary => {
   const ordersCount = toNumber(customer.orders_count, 0);
   const totalSpent = toNumber(customer.total_spent, 0);
@@ -116,22 +114,9 @@ const formatShopifyCustomer = (
     updated_at: customer.updated_at ?? null,
     last_order_id: customer.last_order_id ?? null,
     last_order_name: customer.last_order_name ?? null,
-    last_order_date: lastOrderMap.get(customer.id) ?? null,
+    last_order_date: customer.last_order_date ?? null,
     aov: Number.isFinite(averageOrderValue) ? averageOrderValue : 0,
   };
-};
-
-const buildLastOrderMap = (orders: ShopifyOrder[]): Map<number, string> => {
-  const map = new Map<number, string>();
-  orders.forEach(order => {
-    const customerId = order.customer?.id;
-    if (!customerId || !order.processed_at) return;
-    const previous = map.get(customerId);
-    if (!previous || new Date(order.processed_at) > new Date(previous)) {
-      map.set(customerId, order.processed_at);
-    }
-  });
-  return map;
 };
 
 const generateCustomerId = (): string => `cust_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
@@ -181,21 +166,9 @@ export async function GET(request: NextRequest) {
       throw err;
     }
 
-    const shopifyCustomers = await client.fetchAll<ShopifyCustomer>('customers', {
-      limit,
-      fields: 'id,email,first_name,last_name,phone,orders_count,total_spent,state,verified_email,tags,addresses,created_at,updated_at,last_order_id,last_order_name',
-    });
+    const shopifyCustomers = await client.fetchAll<ShopifyCustomer>('customers');
 
-    // Fetch orders separately — don't let it crash the customer list
-    let orders: ShopifyOrder[] = [];
-    try {
-      orders = await client.fetchAll<ShopifyOrder>('orders', { status: 'any', limit });
-    } catch (orderErr) {
-      console.warn('Warning: Failed to fetch orders for last-order mapping:', orderErr instanceof Error ? orderErr.message : orderErr);
-    }
-
-    const lastOrderMap = buildLastOrderMap(orders);
-    const customers = shopifyCustomers.map(customer => formatShopifyCustomer(customer, lastOrderMap));
+    const customers = shopifyCustomers.map(customer => formatShopifyCustomer(customer));
     const lastSynced = Date.now();
 
     cache.set<CustomersCacheEntry>(cacheKey, { customers, lastSynced });

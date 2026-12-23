@@ -6,11 +6,12 @@ import { prisma } from '@/lib/prisma';
 import { getCurrentStoreId } from '@/lib/tenant/api-helpers';
 import { getUserContext, buildStoreFilter } from '@/lib/user-context';
 import { getShopifyClientAsync } from '@/lib/shopify/api-helper';
+import type { ShopifyCustomer } from '@/lib/types/shopify-customer';
 
 const getErrorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
-const MAX_PAGES = 20; // Safety cap: 20 pages * 250 = up to 5000 customers per sync
+const MAX_CUSTOMERS = 5000; // Safety cap per sync
 
 export async function POST(request: NextRequest) {
   try {
@@ -48,14 +49,9 @@ export async function POST(request: NextRequest) {
     let imported = 0;
     let updated = 0;
     let skipped = 0;
-    let sinceId: string | undefined;
     const now = new Date();
 
-    for (let page = 0; page < MAX_PAGES; page++) {
-      const result = await shopifyClient.getCustomers({ limit: 250, since_id: sinceId });
-      const customers = result.customers ?? [];
-      if (customers.length === 0) break;
-
+    for await (const customers of shopifyClient.pages<ShopifyCustomer>('customers', {}, { max: MAX_CUSTOMERS })) {
       for (const c of customers) {
         const email = c.email?.trim().toLowerCase();
         if (!email) {
@@ -110,11 +106,6 @@ export async function POST(request: NextRequest) {
           skipped++;
         }
       }
-
-      // Use last customer ID for pagination (since_id cursor)
-      const last = customers[customers.length - 1];
-      if (!last || customers.length < 250) break;
-      sinceId = String(last.id);
     }
 
     return NextResponse.json({

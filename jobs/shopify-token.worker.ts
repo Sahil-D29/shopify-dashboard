@@ -2,6 +2,7 @@
  * Shopify token check - verify one store's access token and update SystemHealth.
  * Called by GET /api/cron/shopify-token-check (Vercel Cron or external cron).
  */
+import { SHOPIFY_API_VERSION } from '@/lib/shopify/api-version';
 import { prisma } from '@/lib/prisma';
 import { getStoreAccessToken } from '@/lib/shopify/expiring-token';
 
@@ -19,8 +20,7 @@ export async function runShopifyTokenCheck(): Promise<{ valid: boolean; reason?:
   const now = new Date();
   try {
     const domain = store.shopifyDomain.replace(/^https?:\/\//, '').replace(/\/$/, '');
-    const apiVersion = process.env.SHOPIFY_API_VERSION || '2026-07';
-    const url = `https://${domain}/admin/api/${apiVersion}/graphql.json`;
+    const url = `https://${domain}/admin/api/${SHOPIFY_API_VERSION}/graphql.json`;
     const res = await fetch(url, {
       method: 'POST',
       headers: {

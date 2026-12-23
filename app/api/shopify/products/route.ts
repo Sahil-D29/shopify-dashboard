@@ -40,8 +40,8 @@ export async function GET(request: NextRequest) {
 
     const client = await getShopifyClientAsync(request);
 
-    const productsResponse = await client.getProducts({ 
-      limit: Math.min(limit, 250), // Shopify max is 250
+    const productsResponse = await client.getProducts({
+      limit: Math.min(limit, 250),
       status: 'active'
     });
     

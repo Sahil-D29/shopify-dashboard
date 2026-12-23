@@ -10,32 +10,13 @@ import Image from 'next/image';
 import { ConfigurationGuard } from '@/components/ConfigurationGuard';
 import { useConfigRefresh } from '@/hooks/useConfigRefresh';
 import { useAutoRefresh } from '@/hooks/useAutoRefresh';
-import type { ShopifyProduct, ShopifyProductListResponse, ShopifyProductVariant } from '@/lib/types/shopify-product';
+import type { ShopifyProduct, ShopifyProductListResponse } from '@/lib/types/shopify-product';
 import { PageContainer } from '@/components/layout/PageLayout';
 
 const formatCurrency = (value: string | number | null | undefined): string => {
   const numeric = Number(value ?? 0);
   return `₹${Number.isFinite(numeric) ? numeric.toLocaleString('en-IN') : '0'}`;
 };
-
-const getPriceRange = (variants?: ShopifyProductVariant[]): { min: number; max: number } => {
-  if (!variants?.length) {
-    return { min: 0, max: 0 };
-  }
-  const prices = variants
-    .map(variant => Number(variant.price ?? 0))
-    .filter(value => Number.isFinite(value));
-  if (!prices.length) {
-    return { min: 0, max: 0 };
-  }
-  return {
-    min: Math.min(...prices),
-    max: Math.max(...prices),
-  };
-};
-
-const getTotalInventory = (variants?: ShopifyProductVariant[]): number =>
-  variants?.reduce((sum, variant) => sum + Number(variant.inventory_quantity ?? 0), 0) ?? 0;
 
 function ProductsContent() {
   const [products, setProducts] = useState<ShopifyProduct[]>([]);
@@ -152,8 +133,9 @@ function ProductsContent() {
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {products.map(product => {
             const image = product.images?.[0]?.src;
-            const { min, max } = getPriceRange(product.variants);
-            const totalInventory = getTotalInventory(product.variants);
+            const min = Number(product.price_min ?? 0);
+            const max = Number(product.price_max ?? 0);
+            const totalInventory = product.total_inventory ?? 0;
 
             return (
               <Card key={product.id} className="overflow-hidden">
@@ -184,7 +166,7 @@ function ProductsContent() {
                       {product.status ?? 'draft'}
                     </Badge>
                     <span className="break-all">ID: {product.id}</span>
-                    <span>Variants: {product.variants?.length ?? 0}</span>
+                    <span>Variants: {product.variants_count ?? 0}</span>
                   </div>
                 </CardContent>
                 <CardFooter className="flex flex-wrap items-center justify-between gap-2 p-4 pt-0">

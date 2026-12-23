@@ -20,7 +20,12 @@ export interface ShopifyProduct {
   updated_at?: string | null;
   tags?: string | null;
   images?: ShopifyImage[];
+  /** Only the first variant; the totals below cover all of them. */
   variants?: ShopifyProductVariant[];
+  variants_count?: number;
+  total_inventory?: number;
+  price_min?: string;
+  price_max?: string;
 }
 
 export interface ShopifyProductListResponse {

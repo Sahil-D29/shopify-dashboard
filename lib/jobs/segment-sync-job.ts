@@ -142,7 +142,7 @@ export async function syncAllSegments(request?: NextRequest): Promise<SegmentSyn
     try {
       const client = request ? getShopifyClient(request) : null;
       if (client) {
-        customers = await client.fetchAll<ShopifyCustomer>('customers', { limit: 250 });
+        customers = await client.fetchAll<ShopifyCustomer>('customers');
       } else {
         // Fallback: try to load from cache or use empty array
         console.warn('No Shopify client available, using cached data');

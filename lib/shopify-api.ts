@@ -1,4 +1,5 @@
 import { getShopToken, deleteShop } from './token-manager';
+import { SHOPIFY_API_VERSION } from './shopify/api-version';
 
 export class ShopifyAPIError extends Error {
   constructor(
@@ -14,7 +15,7 @@ export class ShopifyAPIError extends Error {
 /**
  * Call Shopify API with automatic retry on token expiration
  */
-export async function callShopifyAPI(
+async function callShopifyAPI(
   shop: string,
   endpoint: string,
   options: RequestInit = {},
@@ -26,8 +27,7 @@ export async function callShopifyAPI(
     throw new ShopifyAPIError('No access token found for shop', 404);
   }
   
-  const apiVersion = process.env.SHOPIFY_API_VERSION || '2026-07';
-  const url = `https://${shop}/admin/api/${apiVersion}${endpoint}`;
+  const url = `https://${shop}/admin/api/${SHOPIFY_API_VERSION}${endpoint}`;
   
   // First attempt
   let response = await fetch(url, {
@@ -106,26 +106,3 @@ export async function callShopifyGraphQL(
   
   return data.data;
 }
-
-/**
- * Call Shopify REST API
- */
-export async function callShopifyREST(
-  shop: string,
-  endpoint: string,
-  options: RequestInit = {}
-): Promise<any> {
-  const response = await callShopifyAPI(shop, endpoint, options);
-  
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new ShopifyAPIError(
-      `REST API request failed: ${response.statusText} - ${errorText}`,
-      response.status
-    );
-  }
-  
-  return await response.json();
-}
-
-

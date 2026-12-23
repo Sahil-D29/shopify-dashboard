@@ -1,6 +1,7 @@
 export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from "next/server";
 import { resolveStore } from '@/lib/tenant/resolve-store';
+import { ShopifyClient } from '@/lib/shopify/client';
 
 export const runtime = 'nodejs';
 
@@ -14,29 +15,9 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const { searchParams } = new URL(request.url);
-    const limit = searchParams.get('limit') || '50';
-    const url = `https://${store.shop}/admin/api/${store.apiVersion}/products.json?limit=${limit}`;
-
-    const res = await fetch(url, {
-      method: "GET",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Shopify-Access-Token": store.token,
-      },
-    });
-
-    if (!res.ok) {
-      const text = await res.text();
-      console.error(`Shopify API error ${res.status} for ${store.shop}:`, text);
-      return NextResponse.json(
-        { error: `Shopify error ${res.status}`, details: text, products: [] },
-        { status: res.status }
-      );
-    }
-
-    const data = await res.json();
-    return NextResponse.json(data, { status: 200 });
+    const limit = Number(new URL(request.url).searchParams.get('limit')) || 50;
+    const client = new ShopifyClient({ shop: store.shop, accessToken: store.token });
+    return NextResponse.json(await client.getProducts({ limit: Math.min(limit, 250) }));
   } catch (err: any) {
     console.error('Products API error:', err);
     return NextResponse.json(

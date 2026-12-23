@@ -1,38 +1,42 @@
 import { getBaseUrl } from '@/lib/utils/getBaseUrl';
+import { ShopifyClient } from '@/lib/shopify/client';
 
-const SHOPIFY_API_VERSION = process.env.SHOPIFY_API_VERSION || '2026-07';
-
-/** Webhook topics we need for the app to function */
-const REQUIRED_WEBHOOKS = [
+/**
+ * Webhook topics the app needs (WebhookSubscriptionTopic values). The privacy topics
+ * (customers/data_request, customers/redact, shop/redact) are not here: Shopify only takes those
+ * from `shopify.app.toml`.
+ */
+export const REQUIRED_WEBHOOKS = [
   // Orders lifecycle
-  'orders/create',
-  'orders/paid',
-  'orders/fulfilled',
-  'orders/partially_fulfilled',
-  'orders/cancelled',
-  'orders/updated',
-  'orders/edited',
+  'ORDERS_CREATE',
+  'ORDERS_PAID',
+  'ORDERS_FULFILLED',
+  'ORDERS_PARTIALLY_FULFILLED',
+  'ORDERS_CANCELLED',
+  'ORDERS_UPDATED',
+  'ORDERS_EDITED',
   // Draft orders (B2B / manual)
-  'draft_orders/create',
+  'DRAFT_ORDERS_CREATE',
   // Fulfillment / shipping (tracking updates)
-  'fulfillments/create',
-  'fulfillments/update',
+  'FULFILLMENTS_CREATE',
+  'FULFILLMENTS_UPDATE',
   // Refunds
-  'refunds/create',
+  'REFUNDS_CREATE',
   // Checkout / abandoned cart
-  'checkouts/create',
-  'checkouts/update',
+  'CHECKOUTS_CREATE',
+  'CHECKOUTS_UPDATE',
   // Customers
-  'customers/create',
-  'customers/update',
-  'customers/enable',
-  // App lifecycle + compliance
-  'app/uninstalled',
-  'app_subscriptions/update',
-  'customers/data_request',
-  'customers/redact',
-  'shop/redact',
+  'CUSTOMERS_CREATE',
+  'CUSTOMERS_UPDATE',
+  'CUSTOMERS_ENABLE',
+  // App lifecycle
+  'APP_UNINSTALLED',
+  'APP_SUBSCRIPTIONS_UPDATE',
 ] as const;
+
+const CREATE_WEBHOOK = `mutation DorzaWebhookCreate($topic: WebhookSubscriptionTopic!, $webhookSubscription: WebhookSubscriptionInput!) {
+  webhookSubscriptionCreate(topic: $topic, webhookSubscription: $webhookSubscription) { userErrors { field message } }
+}`;
 
 /**
  * Register all required webhooks for a Shopify store after OAuth.
@@ -42,69 +46,34 @@ export async function registerWebhooks(
   shop: string,
   accessToken: string,
 ): Promise<{ registered: string[]; skipped: string[]; errors: string[] }> {
-  const baseUrl = getBaseUrl();
-  const callbackUrl = `${baseUrl}/api/webhooks/shopify`;
-  const complianceUrl = `${baseUrl}/api/webhooks/shopify/compliance`;
-
-  const COMPLIANCE_TOPICS = new Set(['customers/data_request', 'customers/redact', 'shop/redact']);
-
+  const uri = `${getBaseUrl()}/api/webhooks/shopify`;
+  const client = new ShopifyClient({ shop, accessToken });
   const registered: string[] = [];
   const skipped: string[] = [];
   const errors: string[] = [];
 
-  // First, list existing webhooks to avoid duplicates
-  let existingTopics: Set<string> = new Set();
+  let existing = new Set<string>();
   try {
-    const listRes = await fetch(
-      `https://${shop}/admin/api/${SHOPIFY_API_VERSION}/webhooks.json`,
-      { headers: { 'X-Shopify-Access-Token': accessToken, 'Content-Type': 'application/json' } },
-    );
-    if (listRes.ok) {
-      const listData = await listRes.json();
-      existingTopics = new Set(
-        (listData.webhooks || []).map((w: { topic: string }) => w.topic),
-      );
-    }
-  } catch (e) {
-    console.warn('[Webhooks] Failed to list existing webhooks:', e);
+    const data = await client.graphql('query DorzaWebhooks { webhookSubscriptions(first: 250) { nodes { topic } } }');
+    existing = new Set(data.webhookSubscriptions.nodes.map((item: { topic: string }) => item.topic));
+  } catch (error) {
+    console.warn('[Webhooks] Failed to list existing webhooks:', error instanceof Error ? error.message : error);
   }
 
-  // Register each missing topic
   for (const topic of REQUIRED_WEBHOOKS) {
-    if (existingTopics.has(topic)) {
+    if (existing.has(topic)) {
       skipped.push(topic);
       continue;
     }
-
     try {
-      const res = await fetch(
-        `https://${shop}/admin/api/${SHOPIFY_API_VERSION}/webhooks.json`,
-        {
-          method: 'POST',
-          headers: {
-            'X-Shopify-Access-Token': accessToken,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            webhook: {
-              topic,
-              address: COMPLIANCE_TOPICS.has(topic) ? complianceUrl : callbackUrl,
-              format: 'json',
-            },
-          }),
-        },
-      );
-
-      if (res.ok) {
-        registered.push(topic);
-      } else {
-        const errBody = await res.text();
-        console.error(`[Webhooks] Failed to register ${topic}:`, errBody);
-        errors.push(`${topic}: ${res.status}`);
-      }
-    } catch (e) {
-      console.error(`[Webhooks] Error registering ${topic}:`, e);
-      errors.push(`${topic}: ${e instanceof Error ? e.message : 'unknown'}`);
+      const data = await client.graphql(CREATE_WEBHOOK, { topic, webhookSubscription: { uri, format: 'JSON' } });
+      const problem = data.webhookSubscriptionCreate.userErrors[0]?.message;
+      if (problem) throw new Error(problem);
+      registered.push(topic);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'unknown';
+      console.error(`[Webhooks] Failed to register ${topic}:`, message);
+      errors.push(`${topic}: ${message}`);
     }
   }
 

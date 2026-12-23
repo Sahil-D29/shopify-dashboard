@@ -373,8 +373,8 @@ async function tagShopifyOrder(storeId: string, orderId: string, link: { source:
   const { getStoreAccessTokenById } = await import('@/lib/shopify/expiring-token');
   const auth = await getStoreAccessTokenById(storeId);
   if (!auth) return;
-  const version = process.env.SHOPIFY_API_VERSION || '2026-07';
-  const response = await fetch(`https://${auth.shop}/admin/api/${version}/graphql.json`, {
+  const { SHOPIFY_API_VERSION } = await import('@/lib/shopify/api-version');
+  const response = await fetch(`https://${auth.shop}/admin/api/${SHOPIFY_API_VERSION}/graphql.json`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': auth.token },
     body: JSON.stringify({

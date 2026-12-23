@@ -4,20 +4,6 @@ import { getShopifyClientAsync } from '@/lib/shopify/api-helper';
 
 export const runtime = 'nodejs';
 
-interface PriceRule {
-  id: number;
-  title: string;
-  value: string;
-  value_type: string;
-}
-
-interface DiscountCode {
-  id: number;
-  code: string;
-  usage_count: number;
-  price_rule_id: number;
-}
-
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
@@ -31,44 +17,16 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ items: [] });
     }
 
-    // Fetch price rules from Shopify
-    let priceRules: PriceRule[] = [];
+    let allCodes: Array<{ code: string; label: string }>;
     try {
-      priceRules = await client.fetchAll<PriceRule>('price_rules', { limit: 50 });
+      allCodes = (await client.getDiscountCodes()).map(({ code, title, percentage, amount }) => ({
+        code,
+        label: `${code} — ${percentage != null ? `${+percentage.toFixed(2)}% off` : amount != null ? `$${amount} off` : title}`,
+      }));
     } catch (err) {
-      console.error('Failed to fetch price rules:', err);
+      console.error('Failed to fetch discount codes:', err);
       return NextResponse.json({ items: [] });
     }
-
-    // For each price rule, fetch its discount codes
-    const allCodes: Array<{ code: string; label: string }> = [];
-
-    await Promise.all(
-      priceRules.map(async (rule) => {
-        try {
-          const result = await client.fetchNested<{ discount_codes?: DiscountCode[] }>(
-            'price_rules',
-            rule.id,
-            'discount_codes',
-          );
-          const codes = result?.discount_codes || [];
-          for (const dc of codes) {
-            const valueLabel = rule.value_type === 'percentage'
-              ? `${Math.abs(parseFloat(rule.value))}% off`
-              : rule.value_type === 'fixed_amount'
-                ? `$${Math.abs(parseFloat(rule.value))} off`
-                : rule.title;
-
-            allCodes.push({
-              code: dc.code,
-              label: `${dc.code} — ${valueLabel}`,
-            });
-          }
-        } catch (err) {
-          console.error(`Failed to fetch discount codes for price rule ${rule.id}:`, err);
-        }
-      })
-    );
 
     // Apply search filter
     const filtered = search

@@ -7,12 +7,9 @@ import { getDecryptedToken } from '@/lib/shopify-token';
 import { getClientCredentialsToken } from '@/lib/shopify/cc-token-provider';
 import { getStoreAccessToken } from '@/lib/shopify/expiring-token';
 
-const API_VERSION = process.env.SHOPIFY_API_VERSION || '2026-07';
-
 export interface ResolvedStore {
   shop: string;
   token: string;
-  apiVersion: string;
   storeId: string;
 }
 
@@ -48,7 +45,6 @@ export async function resolveStore(request: NextRequest): Promise<ResolvedStore 
           return {
             shop: store.shopifyDomain,
             token,
-            apiVersion: API_VERSION,
             storeId: store.id,
           };
         }
@@ -71,7 +67,6 @@ export async function resolveStore(request: NextRequest): Promise<ResolvedStore 
       return {
         shop: envShop,
         token,
-        apiVersion: API_VERSION,
         storeId: 'env-default',
       };
     } catch (err) {

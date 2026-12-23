@@ -16,7 +16,7 @@ Multi-tenant SaaS dashboard for Shopify stores with WhatsApp automation, custome
 | Auth | NextAuth v5 beta (Google OAuth + Credentials, JWT sessions) |
 | UI | Tailwind 4 + shadcn/ui (Radix primitives) + Lucide icons |
 | Payments | Razorpay (INR, Orders API) + Stripe (USD, Checkout Sessions) |
-| Integrations | Shopify REST/GraphQL API, WhatsApp/Meta Business API |
+| Integrations | Shopify Admin GraphQL API (no REST), WhatsApp/Meta Business API |
 | State | React Query 5 (server) + Zustand 5 (client) |
 | Charts | Recharts + Chart.js |
 | Flow Builder | @xyflow/react (journey visual editor) |
@@ -126,7 +126,6 @@ See `docs/ENV_VARIABLES.md` for full reference (Shopify, WhatsApp, Razorpay, Str
 
 ## Known Issues & TODOs
 - Campaign worker (`jobs/campaign.worker.ts`) only marks complete — no actual send logic yet
-- `/api/shopify/discount-codes` returns mock data
 - Debug `console.log` statements in `app/settings/page.tsx`
 - `/api/subscriptions/usage` endpoint not implemented
 - `session.user.storeId` does NOT exist — always use `useTenant()` or `getCurrentStoreId()`

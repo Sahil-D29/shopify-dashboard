@@ -88,16 +88,17 @@ worked out stops the send. "Send to the rest" is `POST /api/campaigns/[id]/dupli
 | `app/api/segments/route.ts` | List (GET, fast/stored by default) + create (POST) |
 | `app/api/segments/[id]/route.ts` | Detail GET (fast/stored unless `?refresh=true`) + PUT |
 | `app/api/segments/[id]/analytics/route.ts` / `customers/route.ts` | Read audience from the engine; persist count |
-| `lib/shopify/client.ts` | Shopify REST client — has the 15s timeout + 429 retry + `fetchAll` cap |
+| `lib/shopify/client.ts` | Shopify GraphQL client: timeout, throttling, paging and bulk exports (queries and field mapping are in `resources.ts`) |
 
 ## Critical gotchas (don't regress these)
 
 1. **Never fetch the Shopify customer list synchronously on a page load.** It's slow and
    rate-limited (429). The list + detail GET return **stored** stats by default; fresh stats are
    computed only on `?refresh=true` / Force Sync / preview.
-2. **Shopify client has a hard 15s timeout + 429 retry/backoff (3×) + `fetchAll` cap (100 pages /
-   60s).** Without these, a stalled/rate-limited shop hangs the request forever (this caused the
-   "edit page stuck on Loading" bug).
+2. **Shopify client has a hard 30s request timeout, waits when throttled (5×) and `fetchAll` has a
+   deadline.** Without these, a stalled/rate-limited shop hangs the request forever (this caused the
+   "edit page stuck on Loading" bug). Lists over 500 records use a Shopify bulk export, because
+   paging through a long order list is too slow under GraphQL cost limits.
 3. **`calculateSegmentStats` returns `error` with 0 people when data can't be loaded.** Show the
    error; never show, save or send to that 0. Errors are not cached.
 4. **Save (`POST /api/segments`) computes stats fire-and-forget** — it returns 201 immediately so

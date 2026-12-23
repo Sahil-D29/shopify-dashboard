@@ -23,6 +23,7 @@ export interface ShopifyCustomer {
   } | null;
   last_order_id?: number | null;
   last_order_name?: string | null;
+  last_order_date?: string | null;
 }
 
 export interface ShopifyCustomerListResponse {

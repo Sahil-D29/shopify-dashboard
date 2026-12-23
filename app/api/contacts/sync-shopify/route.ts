@@ -18,10 +18,10 @@ function normalizePhone(phone: string): string {
 
 interface ShopifyCustomerRaw {
   id: number;
-  first_name?: string;
-  last_name?: string;
-  email?: string;
-  phone?: string;
+  first_name?: string | null;
+  last_name?: string | null;
+  email?: string | null;
+  phone?: string | null;
   tags?: string;
 }
 
@@ -59,13 +59,7 @@ export async function POST(request: NextRequest) {
     let updated = 0;
     const errors: string[] = [];
 
-    let nextUrl: string | null = '/customers.json?limit=250&fields=id,email,first_name,last_name,phone,tags';
-
-    while (nextUrl) {
-      const response = await shopifyClient.requestRaw(nextUrl);
-      const data = await response.json();
-      const customers: ShopifyCustomerRaw[] = data.customers || [];
-
+    for await (const customers of shopifyClient.pages<ShopifyCustomerRaw>('customers')) {
       for (const customer of customers) {
         try {
           // Allow customers with phone OR email (previously skipped customers without phone)
@@ -144,10 +138,6 @@ export async function POST(request: NextRequest) {
           );
         }
       }
-
-      // Parse Link header for pagination
-      const linkHeader = response.headers.get('Link') || response.headers.get('link') || '';
-      nextUrl = parseLinkHeaderNext(linkHeader);
     }
 
     return NextResponse.json({
@@ -163,29 +153,4 @@ export async function POST(request: NextRequest) {
       { status: 500 }
     );
   }
-}
-
-/**
- * Parse the Link header to extract the next page URL.
- * Shopify returns Link headers like:
- * <https://shop.myshopify.com/admin/api/2024-10/customers.json?page_info=abc&limit=250>; rel="next"
- */
-function parseLinkHeaderNext(linkHeader: string): string | null {
-  if (!linkHeader) return null;
-
-  const parts = linkHeader.split(',');
-  for (const part of parts) {
-    const match = part.match(/<([^>]+)>;\s*rel="next"/);
-    if (match && match[1]) {
-      // Extract just the path + query from the full URL
-      try {
-        const url = new URL(match[1]);
-        return url.pathname.replace(/^\/admin\/api\/[^/]+/, '') + url.search;
-      } catch {
-        return null;
-      }
-    }
-  }
-
-  return null;
 }

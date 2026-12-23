@@ -11,19 +11,7 @@ export async function GET(request: NextRequest) {
 
     const client = await getShopifyClientAsync(request);
     
-    // Fetch products to extract unique vendors
-    const data = (await client.getProducts({ limit: 250 })) as any;
-    const products = (data.products as any[]) || [];
-    
-    // Extract unique vendors
-    const vendorSet = new Set<string>();
-    products.forEach(product => {
-      if (product.vendor && typeof product.vendor === 'string') {
-        vendorSet.add(product.vendor);
-      }
-    });
-    
-    let vendors = Array.from(vendorSet).map(name => ({ name }));
+    let vendors = (await client.getProductValues('productVendors')).map(name => ({ name }));
     
     // Filter by search query
     if (search) {

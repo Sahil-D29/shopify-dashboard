@@ -35,10 +35,7 @@ export async function calculateBestSendTime(
     const orderHours: number[] = [];
     if (shopifyClient) {
       try {
-        const orders = await shopifyClient.fetchAll<ShopifyOrder>('orders', {
-          limit: 250,
-          customer_id: customerId,
-        });
+        const orders = await shopifyClient.fetchAll<ShopifyOrder>('orders', { customerId, status: 'open' });
 
         for (const order of orders) {
           if (order?.created_at) {

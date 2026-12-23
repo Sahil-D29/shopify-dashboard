@@ -84,7 +84,7 @@ export async function checkTrigger(
     case 'abandoned_cart': {
       if (!shopifyClient) return false;
       const hours = triggerConfig.hours || 24;
-      const checkouts = await shopifyClient.getAbandonedCheckouts({ status: 'open' });
+      const checkouts = await shopifyClient.getAbandonedCheckouts();
       const customerCheckouts =
         checkouts.checkouts?.filter(
           checkout => checkout.customer?.id === customer.id || checkout.email === customer.email,

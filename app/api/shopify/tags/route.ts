@@ -11,26 +11,7 @@ export async function GET(request: NextRequest) {
 
     const client = await getShopifyClientAsync(request);
     
-    // Fetch products to extract unique tags
-    const data = (await client.getProducts({ limit: 250 })) as any;
-    const products = (data.products as any[]) || [];
-    
-    // Extract unique tags
-    const tagSet = new Set<string>();
-    products.forEach(product => {
-      if (product.tags) {
-        const tags = typeof product.tags === 'string' 
-          ? product.tags.split(',').map((t: string) => t.trim())
-          : Array.isArray(product.tags) 
-            ? product.tags 
-            : [];
-        tags.forEach((tag: string) => {
-          if (tag) tagSet.add(tag);
-        });
-      }
-    });
-    
-    let tags = Array.from(tagSet).map(tag => ({ tag }));
+    let tags = (await client.getProductValues('productTags')).map(tag => ({ tag }));
     
     // Filter by search query
     if (search) {
