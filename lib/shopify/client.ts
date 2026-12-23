@@ -96,8 +96,11 @@ const isDenied = (error: GraphqlError) => error.extensions?.code === 'ACCESS_DEN
 
 const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_RETRIES = 5;
-/** Longer lists are exported in one go: paging is limited to about 100 cost points a second. */
-const BULK_FROM = 500;
+/**
+ * Longer lists are exported in one go if the app may: paging reads roughly 90 orders or 300 customers a second.
+ * Bulk queries are switched on per app in the Dev Dashboard, and off again after 31 days without use.
+ */
+const BULK_FROM = 5_000;
 const BULK_POLL_MS = 1_500;
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -318,7 +321,7 @@ class ShopifyClient {
       const exported = await this.exportAll<T>(resource, filters);
       if (exported) return exported;
     }
-    const deadline = Date.now() + (options.complete ? 180_000 : 60_000);
+    const deadline = Date.now() + (options.complete ? 300_000 : 60_000);
     const items: T[] = [];
     for await (const page of this.pages<T>(resource, filters, options)) {
       items.push(...page);
@@ -341,7 +344,7 @@ class ShopifyClient {
     return (data[`${root}Count`]?.count ?? 0) > BULK_FROM;
   }
 
-  /** Null when the export hits a field the app may not read; unlike a page, an export then returns nothing at all. */
+  /** Null when the app may not export, or the export hits a field it may not read: the list is paged instead. */
   private async exportAll<T>(resource: Resource, filters: ListFilters): Promise<T[] | null> {
     const deadline = Date.now() + 240_000;
     const hidden = new Set<string>();
@@ -349,10 +352,16 @@ class ShopifyClient {
     const late = () => new Error(`Shopify took too long to return all ${resource}. Please try again.`);
     let id: string | undefined;
     while (!id) {
-      const { bulkOperationRunQuery: started } = await this.graphql(
-        'mutation DorzaBulk($query: String!) { bulkOperationRunQuery(query: $query, groupObjects: false) { bulkOperation { id } userErrors { message code } } }',
-        { query: bulkQuery(resource, filters, hidden) },
-      );
+      let started: any;
+      try {
+        ({ bulkOperationRunQuery: started } = await this.graphql(
+          'mutation DorzaBulk($query: String!) { bulkOperationRunQuery(query: $query, groupObjects: false) { bulkOperation { id } userErrors { message code } } }',
+          { query: bulkQuery(resource, filters, hidden) },
+        ));
+      } catch (error) {
+        if (error instanceof Error && /access denied/i.test(error.message)) return null;
+        throw error;
+      }
       const problem = started.userErrors[0];
       // Shopify runs a few exports per store at a time; wait for a free place.
       if (problem && !['OPERATION_IN_PROGRESS', 'LIMIT_REACHED'].includes(problem.code)) throw new Error(`Shopify API Error: ${problem.message}`);

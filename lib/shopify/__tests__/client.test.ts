@@ -112,7 +112,7 @@ test('long lists are exported, leaving out hidden fields, with line items put ba
   ];
   const { client, calls } = shopify(({ query }) => {
     if (query === 'download') return { text: lines.map(line => JSON.stringify(line)).join('\n') + '\n' };
-    if (query.includes('DorzaCount')) return { body: count('orders', 501) };
+    if (query.includes('DorzaCount')) return { body: count('orders', 5001) };
     if (query.includes('DorzaBulkStatus')) return { body: { data: { bulkOperation: { status: 'COMPLETED', url: 'https://storage.example/file' } } } };
     if (query.includes('bulkOperationRunQuery')) return { body: { data: { bulkOperationRunQuery: { bulkOperation: { id: 'gid://shopify/BulkOperation/1' }, userErrors: [] } } } };
     return { body: { ...page('orders', [{ id: 'gid://shopify/Order/1' }]), errors: [{ message: 'no', path: ['orders', 'nodes', 0, 'email'], extensions: { code: 'ACCESS_DENIED' } }] } };
@@ -125,7 +125,7 @@ test('long lists are exported, leaving out hidden fields, with line items put ba
 
 test('a failed export is an error, never a short list', async () => {
   const { client } = shopify(({ query }) => {
-    if (query.includes('DorzaCount')) return { body: count('customers', 501) };
+    if (query.includes('DorzaCount')) return { body: count('customers', 5001) };
     if (query.includes('DorzaBulkStatus')) return { body: { data: { bulkOperation: { status: 'FAILED', errorCode: 'TIMEOUT' } } } };
     if (query.includes('bulkOperationRunQuery')) return { body: { data: { bulkOperationRunQuery: { bulkOperation: { id: 'x' }, userErrors: [] } } } };
     return { body: page('customers', [person(1)]) };
@@ -193,4 +193,15 @@ test('plans that hide personal details still list customers, orders and one cust
     assert.equal((await client.fetchAll<any>('orders', {}, { max: 10 }))[0].total_price, '5.00');
     assert.equal((await client.getCustomer(5)).customer!.id, 5);
   }
+});
+
+test('an app without bulk export access pages through a long list instead', async () => {
+  const { client } = shopify(({ query, variables }) => {
+    if (query.includes('DorzaCount')) return { body: count('customers', 5001) };
+    if (query.includes('bulkOperationRunQuery')) {
+      return { body: { data: { bulkOperationRunQuery: null }, errors: [{ message: 'Access denied for bulkOperationRunQuery field.', path: ['bulkOperationRunQuery'], extensions: { code: 'ACCESS_DENIED' } }] } };
+    }
+    return { body: variables.after ? page('customers', [person(2)]) : page('customers', [person(1)], 'next') };
+  });
+  assert.deepEqual((await client.fetchAll<any>('customers', {}, { complete: true })).map(item => item.id), [1, 2]);
 });

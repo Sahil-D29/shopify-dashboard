@@ -97,8 +97,9 @@ worked out stops the send. "Send to the rest" is `POST /api/campaigns/[id]/dupli
    computed only on `?refresh=true` / Force Sync / preview.
 2. **Shopify client has a hard 30s request timeout, waits when throttled (5×) and `fetchAll` has a
    deadline.** Without these, a stalled/rate-limited shop hangs the request forever (this caused the
-   "edit page stuck on Loading" bug). Lists over 500 records use a Shopify bulk export, because
-   paging through a long order list is too slow under GraphQL cost limits.
+   "edit page stuck on Loading" bug). Lists over 5,000 records use a Shopify bulk export when the
+   app may (Dev Dashboard > app > Settings > Access requests > Enable bulk queries; it lapses after 31
+   days without use), and are paged otherwise.
 3. **`calculateSegmentStats` returns `error` with 0 people when data can't be loaded.** Show the
    error; never show, save or send to that 0. Errors are not cached.
 4. **Save (`POST /api/segments`) computes stats fire-and-forget** — it returns 201 immediately so
